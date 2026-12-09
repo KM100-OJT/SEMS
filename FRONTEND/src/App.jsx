@@ -143,7 +143,7 @@ export default function App() {
       } catch (e) {}
     }
 
-    // Smooth cinematic transition: 650ms display, then reveal Admin Dashboard
+    // Fast smooth transition: 250ms display, then reveal Admin Dashboard
     setTimeout(() => {
       setCurrentUser(user);
       setCurrentPortal('admin');
@@ -151,8 +151,8 @@ export default function App() {
 
       setTimeout(() => {
         setIsLoggingIn(false);
-      }, 350);
-    }, 650);
+      }, 150);
+    }, 250);
   };
 
   const handleLogout = () => {
@@ -200,14 +200,12 @@ export default function App() {
       const config = getStoredSupabaseConfig();
       setIsSupabaseConfigured(!!(config.url && config.anonKey));
 
-      const [loadedStudents, loadedLogs, loadedEmployees] = await Promise.all([
+      const [loadedStudents, loadedLogs] = await Promise.all([
         dbService.getStudents(),
-        dbService.getRecentLogs(50),
-        dbService.getEmployees()
+        dbService.getRecentLogs(50)
       ]);
       setStudents(loadedStudents);
       setLogs(loadedLogs);
-      setEmployees(loadedEmployees);
     } catch (err) {
       console.error("Failed to load initial data:", err);
     } finally {
@@ -251,12 +249,12 @@ export default function App() {
     };
   }, [loadData]);
 
-  // Keep admin dashboard and directories synced with latest MySQL records
+  // Keep admin dashboard synced when entering admin portal
   useEffect(() => {
     if (currentPortal === 'admin') {
       loadData();
     }
-  }, [currentPortal, adminTab, loadData]);
+  }, [currentPortal, loadData]);
 
   // Core ID Scan Processing Logic - ZERO DELAY OPTIMISTIC ARCHITECTURE
   const handleProcessScan = useCallback(async (scannedCode) => {
@@ -389,11 +387,16 @@ export default function App() {
   };
 
   const handleDeleteStudent = async (id) => {
+    // Optimistic: drop the row immediately so the delete modal closes right away,
+    // then roll the row back if the backend rejects the delete.
+    const previousStudents = students;
+    setStudents((prev) => prev.filter((s) => s.id !== id));
+
     try {
       await dbService.deleteStudent(id);
-      setStudents((prev) => prev.filter((s) => s.id !== id));
     } catch (err) {
-      alert("Failed to delete student: " + err.message);
+      setStudents(previousStudents);
+      throw err;
     }
   };
 

@@ -44,7 +44,7 @@ export default function AdminAuthModal({
       setTimeout(() => {
         onAuthSuccess(user);
         onClose();
-      }, 500);
+      }, 100);
     } catch (err) {
       setErrorMsg(err.message || 'Authentication failed.');
     } finally {
