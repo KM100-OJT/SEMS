@@ -7,7 +7,27 @@
 import { INITIAL_STUDENTS, INITIAL_LOGS } from './mockData';
 import { generateSmartSchoolId, generateSmartRfidUid, isValidSchoolId } from './idGenerator';
 
-const API_BASE = (import.meta.env?.VITE_API_URL || 'https://smokeless-unstitch-upward.ngrok-free.dev/api/v1').replace(/\/$/, '');
+// Resolve the backend base URL.
+// - An explicit VITE_API_URL always wins (public deployments).
+// - When the app is served by Laravel itself (e.g. http://127.0.0.1:8000 or its ngrok
+//   tunnel), stay same-origin so requests are not blocked as cross-origin.
+// - When running on a Vite dev server, talk to the local Laravel backend.
+function resolveApiBase() {
+  const configured = (import.meta.env?.VITE_API_URL || '').trim().replace(/\/$/, '');
+  if (configured) return configured;
+
+  if (typeof window !== 'undefined' && window.location) {
+    const { protocol, hostname, port, origin } = window.location;
+    if (port === '3000' || port === '5173') {
+      return `${protocol}//${hostname}:8000/api/v1`;
+    }
+    return `${origin}/api/v1`;
+  }
+
+  return 'http://127.0.0.1:8000/api/v1';
+}
+
+const API_BASE = resolveApiBase();
 
 const AUTH_SESSION_KEY = 'km100_auth_user';
 const LOCAL_STUDENTS_KEY = 'km100_local_students';
@@ -80,6 +100,9 @@ function saveLocalLogs(logs) {
   } catch {}
 }
 
+// Fail requests that hang instead of leaving the UI spinning forever
+const REQUEST_TIMEOUT_MS = 20000;
+
 // HTTP request helper with JSON headers
 async function request(endpoint, options = {}) {
   const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
@@ -93,11 +116,25 @@ async function request(endpoint, options = {}) {
   };
 
   const isCrossOrigin = url.startsWith('http://') || url.startsWith('https://');
-  const response = await fetch(url, {
-    credentials: isCrossOrigin ? 'include' : 'same-origin',
-    ...options,
-    headers
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  let response;
+  try {
+    response = await fetch(url, {
+      credentials: isCrossOrigin ? 'include' : 'same-origin',
+      ...options,
+      signal: options.signal || controller.signal,
+      headers
+    });
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      throw new Error('Request timed out. Please check that the Laravel backend is running.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+  }
 
   const contentType = response.headers.get('content-type') || '';
   let data = null;
@@ -333,7 +370,10 @@ export const dbService = {
       emergency_contact_name: rawStudentData.emergency_contact_name?.trim() || null,
       emergency_contact_phone: rawStudentData.emergency_contact_phone?.trim() || null,
       blood_type: rawStudentData.blood_type || 'Unknown',
-      status: rawStudentData.status || 'ACTIVE'
+      status: rawStudentData.status || 'PENDING',
+      requirements_complete: !!rawStudentData.requirements_complete,
+      requirements_notes: rawStudentData.requirements_notes || null,
+      application_source: rawStudentData.application_source || null
     };
 
     try {
@@ -367,7 +407,10 @@ export const dbService = {
       contact_number: rawStudentData.contact_number?.trim() || null,
       photo_url: rawStudentData.photo_url?.trim() || null,
       emergency_contact_name: rawStudentData.emergency_contact_name?.trim() || null,
-      emergency_contact_phone: rawStudentData.emergency_contact_phone?.trim() || null
+      emergency_contact_phone: rawStudentData.emergency_contact_phone?.trim() || null,
+      requirements_complete: rawStudentData.requirements_complete,
+      requirements_notes: rawStudentData.requirements_notes,
+      application_source: rawStudentData.application_source
     };
 
     try {
