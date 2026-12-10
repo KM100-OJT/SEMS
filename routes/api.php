@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\AttendanceController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\EmployeeController;
+use App\Http\Controllers\Api\IntegrationController;
 use App\Http\Controllers\Api\ScanController;
 use App\Http\Controllers\Api\StatusController;
 use App\Http\Controllers\Api\StudentController;
@@ -49,6 +50,19 @@ $registerRoutes = function () {
         Route::get('/', [AttendanceController::class, 'index']);
         Route::post('/', [AttendanceController::class, 'store']);
         Route::get('/last/{id}', [AttendanceController::class, 'last']);
+    });
+
+    // External integration API for partner systems (requires INTEGRATION_API_KEY)
+    Route::prefix('integration')->middleware('integration.key')->group(function () {
+        Route::get('/ping', [IntegrationController::class, 'ping']);
+        Route::get('/students', [IntegrationController::class, 'students']);
+        Route::get('/students/{identifier}', [IntegrationController::class, 'showStudent']);
+        Route::post('/applications', [IntegrationController::class, 'submitApplication']);
+        Route::get('/applications', [IntegrationController::class, 'applications']);
+        Route::get('/attendance', [IntegrationController::class, 'attendance']);
+        Route::post('/attendance', [IntegrationController::class, 'recordAttendance']);
+        Route::get('/stats', [IntegrationController::class, 'stats']);
+        Route::post('/webhooks/test', [IntegrationController::class, 'testWebhook']);
     });
 };
 

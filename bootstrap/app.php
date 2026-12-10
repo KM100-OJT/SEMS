@@ -16,6 +16,10 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->api(append: [
             \App\Http\Middleware\GzipResponse::class,
         ]);
+
+        $middleware->alias([
+            'integration.key' => \App\Http\Middleware\VerifyIntegrationKey::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

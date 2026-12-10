@@ -14,6 +14,8 @@ import {
   Trash2, 
   CreditCard, 
   CheckCircle2, 
+  XCircle,
+  Clock,
   X, 
   Plus, 
   Sparkles, 
@@ -50,6 +52,68 @@ export default function StudentManager({
   const [editingStudent, setEditingStudent] = useState(null);
   const [studentToDelete, setStudentToDelete] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [updatingStatusId, setUpdatingStatusId] = useState(null);
+
+  // Enrollment approval workflow: PENDING -> ENROLLED / DECLINED
+  const ENROLLED_STATUSES = ['ENROLLED', 'ACTIVE', 'APPROVED'];
+  const DECLINED_STATUSES = ['DECLINED', 'REJECTED'];
+
+  const getEnrollmentState = (student) => {
+    const status = (student?.status || '').toUpperCase();
+    if (ENROLLED_STATUSES.includes(status)) return 'ENROLLED';
+    if (DECLINED_STATUSES.includes(status)) return 'DECLINED';
+    return 'PENDING';
+  };
+
+  const getEnrollmentMeta = (student) => {
+    const state = getEnrollmentState(student);
+    if (state === 'ENROLLED') {
+      return {
+        state,
+        label: 'Enrolled',
+        Icon: CheckCircle2,
+        className: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+      };
+    }
+    if (state === 'DECLINED') {
+      return {
+        state,
+        label: 'Declined',
+        Icon: XCircle,
+        className: 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30'
+      };
+    }
+    return {
+      state,
+      label: 'Not Enrolled',
+      Icon: Clock,
+      className: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30'
+    };
+  };
+
+  const handleSetEnrollment = async (student, status) => {
+    if (updatingStatusId) return;
+    setUpdatingStatusId(student.id);
+    try {
+      await onUpdateStudent(student.id, { ...student, status });
+    } catch (err) {
+      alert('Failed to update enrollment status: ' + (err.message || err));
+    } finally {
+      setUpdatingStatusId(null);
+    }
+  };
+
+  const handleToggleRequirements = async (student) => {
+    if (updatingStatusId) return;
+    setUpdatingStatusId(student.id);
+    try {
+      await onUpdateStudent(student.id, { ...student, requirements_complete: !student.requirements_complete });
+    } catch (err) {
+      alert('Failed to update requirements status: ' + (err.message || err));
+    } finally {
+      setUpdatingStatusId(null);
+    }
+  };
 
   // Photo Upload State
   const fileInputRef = useRef(null);
@@ -72,7 +136,7 @@ export default function StudentManager({
     emergency_contact_name: '',
     emergency_contact_phone: '',
     blood_type: 'O+',
-    status: 'ACTIVE'
+    status: 'PENDING'
   });
 
   const processAndSetImage = (file) => {
@@ -199,7 +263,7 @@ export default function StudentManager({
       emergency_contact_name: scannedData.emergency_contact_name || '',
       emergency_contact_phone: scannedData.emergency_contact_phone || '',
       blood_type: 'O+',
-      status: 'ACTIVE'
+      status: 'PENDING'
     });
     setIsModalOpen(true);
   };
@@ -223,7 +287,7 @@ export default function StudentManager({
       emergency_contact_name: '',
       emergency_contact_phone: '',
       blood_type: 'O+',
-      status: 'ACTIVE'
+      status: 'PENDING'
     });
     setIsModalOpen(true);
   };
@@ -277,8 +341,8 @@ export default function StudentManager({
     
     const matchesCourse =
       selectedCourse === 'ALL' ||
-      (selectedCourse === 'GROUP_DIPLOMA' && DIPLOMA_COURSES.includes(student.course_strand)) ||
       (selectedCourse === 'GROUP_NCII' && NCII_COURSES.includes(student.course_strand)) ||
+      (selectedCourse === 'GROUP_DIPLOMA' && DIPLOMA_COURSES.includes(student.course_strand)) ||
       student.course_strand === selectedCourse;
     return matchesSearch && matchesCourse;
   });
@@ -344,33 +408,11 @@ export default function StudentManager({
           />
         </div>
 
-        {/* 3 Year Diploma Course Filter Dropdown */}
-        <div className="relative sm:w-64">
-          <Filter className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#f97316] pointer-events-none" />
-          <select
-            value={DIPLOMA_COURSES.includes(selectedCourse) || selectedCourse === 'GROUP_DIPLOMA' ? selectedCourse : 'ALL'}
-            onChange={(e) => setSelectedCourse(e.target.value)}
-            className="w-full appearance-none bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-700 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/30 rounded-xl pl-10 pr-10 py-2.5 text-xs text-slate-900 dark:text-white font-semibold focus:outline-none transition cursor-pointer shadow-xs"
-          >
-            <option value="ALL">All 3 Year Diploma ({students.filter(s => DIPLOMA_COURSES.includes(s.course_strand)).length})</option>
-            <option value="GROUP_DIPLOMA">Only 3 Year Diploma Students</option>
-            {DIPLOMA_COURSES.map((course) => {
-              const count = students.filter(s => s.course_strand === course).length;
-              return (
-                <option key={course} value={course}>
-                  {course.replace(' (3 Year Diploma)', '')} {count > 0 ? `(${count})` : ''}
-                </option>
-              );
-            })}
-          </select>
-          <ChevronDown className="w-4 h-4 absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-        </div>
-
         {/* NC II Course Filter Dropdown */}
         <div className="relative sm:w-64">
           <Filter className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-blue-500 pointer-events-none" />
           <select
-            value={NCII_COURSES.includes(selectedCourse) || selectedCourse === 'GROUP_NCII' ? selectedCourse : 'ALL'}
+            value={NCII_COURSES.includes(selectedCourse) || selectedCourse === 'GROUP_NCII' || selectedCourse === 'ALL' ? selectedCourse : 'ALL'}
             onChange={(e) => setSelectedCourse(e.target.value)}
             className="w-full appearance-none bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-700 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/30 rounded-xl pl-10 pr-10 py-2.5 text-xs text-slate-900 dark:text-white font-semibold focus:outline-none transition cursor-pointer shadow-xs"
           >
@@ -381,6 +423,28 @@ export default function StudentManager({
               return (
                 <option key={course} value={course}>
                   {course.replace(' (NC II)', '')} {count > 0 ? `(${count})` : ''}
+                </option>
+              );
+            })}
+          </select>
+          <ChevronDown className="w-4 h-4 absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+        </div>
+
+        {/* 3 Year Diploma Course Filter Dropdown */}
+        <div className="relative sm:w-64">
+          <Filter className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-violet-500 pointer-events-none" />
+          <select
+            value={DIPLOMA_COURSES.includes(selectedCourse) || selectedCourse === 'GROUP_DIPLOMA' ? selectedCourse : 'ALL'}
+            onChange={(e) => setSelectedCourse(e.target.value)}
+            className="w-full appearance-none bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-700 focus:border-violet-500 focus:ring-1 focus:ring-violet-500/30 rounded-xl pl-10 pr-10 py-2.5 text-xs text-slate-900 dark:text-white font-semibold focus:outline-none transition cursor-pointer shadow-xs"
+          >
+            <option value="ALL">All 3 Year Diploma Courses ({students.filter(s => DIPLOMA_COURSES.includes(s.course_strand)).length})</option>
+            <option value="GROUP_DIPLOMA">Only 3 Year Diploma Students</option>
+            {DIPLOMA_COURSES.map((course) => {
+              const count = students.filter(s => s.course_strand === course).length;
+              return (
+                <option key={course} value={course}>
+                  {course.replace(' (3 Year Diploma)', '')} {count > 0 ? `(${count})` : ''}
                 </option>
               );
             })}
@@ -410,7 +474,7 @@ export default function StudentManager({
                 <th className="py-3.5 px-4">Student</th>
                 <th className="py-3.5 px-4">School ID</th>
                 <th className="py-3.5 px-4">3 Year Diploma Course</th>
-                <th className="py-3.5 px-4">Status</th>
+                <th className="py-3.5 px-4">Enrollment Status</th>
                 <th className="py-3.5 px-4 text-right">Actions</th>
               </tr>
             </thead>
@@ -484,13 +548,48 @@ export default function StudentManager({
                       </span>
                     </td>
                     <td className="py-3 px-4">
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-                        <CheckCircle2 className="w-3 h-3" />
-                        {student.status || 'ACTIVE'}
-                      </span>
+                      {(() => {
+                        const meta = getEnrollmentMeta(student);
+                        const StatusIcon = meta.Icon;
+                        return (
+                          <div className="flex flex-col items-start gap-1">
+                            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${meta.className}`}>
+                              <StatusIcon className="w-3 h-3" />
+                              {meta.label}
+                            </span>
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border ${student.requirements_complete ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30' : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30'}`}>
+                              {student.requirements_complete ? 'Requirements Complete' : 'Requirements Pending'}
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="inline-flex items-center gap-1.5">
+                        <button
+                          onClick={() => handleSetEnrollment(student, 'ENROLLED')}
+                          disabled={getEnrollmentState(student) === 'ENROLLED' || updatingStatusId === student.id || !student.requirements_complete}
+                          title={student.requirements_complete ? 'Approve enrollment' : 'Requirements incomplete - cannot approve'}
+                          className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          <Check className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => handleSetEnrollment(student, 'DECLINED')}
+                          disabled={getEnrollmentState(student) === 'DECLINED' || updatingStatusId === student.id}
+                          title="Decline enrollment"
+                          className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-500/20 transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => handleToggleRequirements(student)}
+                          disabled={updatingStatusId === student.id}
+                          title={student.requirements_complete ? 'Mark requirements incomplete' : 'Mark requirements complete'}
+                          className="p-1.5 rounded-lg bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-500/20 transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          <FileText className="w-4 h-4" />
+                        </button>
                         <button
                           onClick={() => onOpenCardModal(student)}
                           title="Generate & Print ID Card"
@@ -573,10 +672,16 @@ export default function StudentManager({
                         <h4 className="font-bold text-slate-900 dark:text-white text-sm truncate">
                           {student.first_name} {student.middle_name ? student.middle_name + ' ' : ''}{student.last_name}
                         </h4>
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 flex-shrink-0">
-                          <CheckCircle2 className="w-2.5 h-2.5" />
-                          {student.status || 'ACTIVE'}
-                        </span>
+                        {(() => {
+                          const meta = getEnrollmentMeta(student);
+                          const StatusIcon = meta.Icon;
+                          return (
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border flex-shrink-0 ${meta.className}`}>
+                              <StatusIcon className="w-2.5 h-2.5" />
+                              {meta.label}
+                            </span>
+                          );
+                        })()}
                       </div>
                       
                       <div className="flex items-center gap-2 mt-1 flex-wrap">
@@ -607,6 +712,26 @@ export default function StudentManager({
                       </span>
                     </div>
                   )}
+
+                  {/* Enrollment Approval Buttons */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      onClick={() => handleSetEnrollment(student, 'ENROLLED')}
+                      disabled={getEnrollmentState(student) === 'ENROLLED' || updatingStatusId === student.id}
+                      className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-bold border border-emerald-500/25 active:scale-95 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Approve</span>
+                    </button>
+                    <button
+                      onClick={() => handleSetEnrollment(student, 'DECLINED')}
+                      disabled={getEnrollmentState(student) === 'DECLINED' || updatingStatusId === student.id}
+                      className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-bold border border-rose-500/25 active:scale-95 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Decline</span>
+                    </button>
+                  </div>
 
                   {/* Touch Action Buttons */}
                   <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">

@@ -34,6 +34,15 @@ class Student extends Model
         'emergency_contact_phone',
         'blood_type',
         'status',
+        'requirements_complete',
+        'requirements_notes',
+        'application_source',
+        'application_submitted_at',
+    ];
+
+    protected $casts = [
+        'requirements_complete' => 'boolean',
+        'application_submitted_at' => 'datetime',
     ];
 
     public function attendanceLogs(): HasMany

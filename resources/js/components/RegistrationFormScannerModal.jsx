@@ -509,7 +509,7 @@ Emergency Phone Number: +63 917 123 4567`;
         emergency_contact_name: extractedData.emergency_contact_name?.trim() || '',
         emergency_contact_phone: extractedData.emergency_contact_phone?.trim() || '',
         photo_url: resolvedPhoto,
-        status: 'ACTIVE',
+        status: 'PENDING',
         blood_type: 'O+'
       };
 

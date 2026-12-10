@@ -25,7 +25,7 @@ import {
   Coffee,
   RefreshCw
 } from 'lucide-react';
-import { DIPLOMA_COURSES, NCII_COURSES } from '../lib/mockData';
+import { NCII_COURSES, DIPLOMA_COURSES } from '../lib/mockData';
 import { getSafePhotoUrl, handleImageError } from '../lib/driveHelper';
 
 export default function AdminDashboard({ 
@@ -41,7 +41,7 @@ export default function AdminDashboard({
   const todayLogs = logs.filter(l => l.timestamp.split('T')[0] === todayStr);
 
   const totalStudents = students.length;
-  const activeStudents = students.filter(s => s.status === 'ACTIVE').length;
+  const activeStudents = students.filter(s => ['ENROLLED', 'ACTIVE', 'APPROVED'].includes((s.status || '').toUpperCase())).length;
   
   const totalInToday = todayLogs.filter(l => l.log_type === 'IN').length;
   const totalOutToday = todayLogs.filter(l => l.log_type === 'OUT').length;
@@ -75,8 +75,8 @@ export default function AdminDashboard({
     };
   });
 
-  const diplomaStats = buildCourseStats(DIPLOMA_COURSES);
   const nciiStats = buildCourseStats(NCII_COURSES);
+  const diplomaStats = buildCourseStats(DIPLOMA_COURSES);
 
   // Simulated Hourly traffic distribution for today
   const hourlyBuckets = [
@@ -195,7 +195,7 @@ export default function AdminDashboard({
             {totalStudents}
           </div>
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 mt-2 font-medium">
-            <span>{activeStudents} Active Records</span>
+            <span>{activeStudents} Enrolled Records</span>
             <span className="text-orange-600 dark:text-orange-400 flex items-center gap-1 font-bold group-hover:translate-x-1 transition">
               Manage <ArrowRight className="w-3 h-3" />
             </span>
@@ -276,70 +276,8 @@ export default function AdminDashboard({
         <div className="flex items-center justify-between flex-wrap gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
           <div>
             <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2 uppercase tracking-wide">
-              <Award className="w-5 h-5 text-orange-500 dark:text-orange-400" />
-              <span>3 Year Diploma Technology Programs Attendance Status</span>
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-medium">
-              Daily turnout breakdown across all 7 accredited technical-vocational departments
-            </p>
-          </div>
-          <button 
-            onClick={() => onNavigateTab('students')}
-            className="text-xs font-bold text-orange-600 dark:text-orange-400 hover:underline flex items-center gap-1 active:scale-95 transition"
-          >
-            <span>View All Department Directories</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
-          {diplomaStats.map(({ course, enrolledCount, presentCount, percentage, Icon }) => (
-            <div
-              key={course}
-              className="p-3.5 rounded-2xl bg-white/80 dark:bg-darkbg-950/70 border border-slate-200 dark:border-slate-800/90 hover:border-orange-500/40 transition flex flex-col justify-between shadow-sm"
-            >
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <div className="p-2 rounded-xl bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20">
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                    3 Year Diploma
-                  </span>
-                </div>
-                <div className="font-bold text-slate-900 dark:text-white text-xs leading-snug line-clamp-2">
-                  {course.replace(' (3 Year Diploma)', '')}
-                </div>
-              </div>
-
-              <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-800/80">
-                <div className="flex items-center justify-between text-xs mb-1.5">
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Present Today</span>
-                  <span className="font-bold font-mono text-slate-900 dark:text-white">
-                    <strong className="text-emerald-600 dark:text-emerald-400">{presentCount}</strong> / {enrolledCount}
-                  </span>
-                </div>
-                <div className="w-full h-2 bg-slate-200 dark:bg-darkbg-900 rounded-full overflow-hidden p-0.5 border border-slate-300 dark:border-slate-800">
-                  <div
-                    className="h-full bg-gradient-to-r from-orange-500 to-amber-400 rounded-full transition-all duration-700"
-                    style={{ width: `${percentage}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* ============================================================== */}
-      {/* 3B. NC II VOCATIONAL COURSES ATTENDANCE STATUS                 */}
-      {/* ============================================================== */}
-      <div className="glass-panel rounded-3xl p-5 sm:p-6 shadow-xl space-y-4">
-        <div className="flex items-center justify-between flex-wrap gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
-          <div>
-            <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2 uppercase tracking-wide">
               <Award className="w-5 h-5 text-blue-500 dark:text-blue-400" />
-              <span>NC II Vocational Courses Attendance Status</span>
+              <span>NC II Technology Programs Attendance Status</span>
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-medium">
               Daily turnout breakdown across all 4 TESDA NC II qualification programs
@@ -384,6 +322,68 @@ export default function AdminDashboard({
                 <div className="w-full h-2 bg-slate-200 dark:bg-darkbg-900 rounded-full overflow-hidden p-0.5 border border-slate-300 dark:border-slate-800">
                   <div
                     className="h-full bg-gradient-to-r from-blue-500 to-sky-400 rounded-full transition-all duration-700"
+                    style={{ width: `${percentage}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* ============================================================== */}
+      {/* 3B. 3 YEAR DIPLOMA TECHNOLOGY PROGRAMS ATTENDANCE STATUS      */}
+      {/* ============================================================== */}
+      <div className="glass-panel rounded-3xl p-5 sm:p-6 shadow-xl space-y-4">
+        <div className="flex items-center justify-between flex-wrap gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+          <div>
+            <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2 uppercase tracking-wide">
+              <Award className="w-5 h-5 text-violet-500 dark:text-violet-400" />
+              <span>3 Year Diploma Technology Programs Attendance Status</span>
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-medium">
+              Daily turnout breakdown across all {DIPLOMA_COURSES.length} 3 Year Diploma programs
+            </p>
+          </div>
+          <button
+            onClick={() => onNavigateTab('students')}
+            className="text-xs font-bold text-violet-600 dark:text-violet-400 hover:underline flex items-center gap-1 active:scale-95 transition"
+          >
+            <span>View Diploma Directory</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          {diplomaStats.map(({ course, enrolledCount, presentCount, percentage, Icon }) => (
+            <div
+              key={course}
+              className="p-3.5 rounded-2xl bg-white/80 dark:bg-darkbg-950/70 border border-slate-200 dark:border-slate-800/90 hover:border-violet-500/40 transition flex flex-col justify-between shadow-sm"
+            >
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <div className="p-2 rounded-xl bg-violet-500/10 text-violet-600 dark:text-violet-400 border border-violet-500/20">
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-violet-50 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800">
+                    3 Yr Diploma
+                  </span>
+                </div>
+                <div className="font-bold text-slate-900 dark:text-white text-xs leading-snug line-clamp-2">
+                  {course.replace(' (3 Year Diploma)', '')}
+                </div>
+              </div>
+
+              <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-800/80">
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Present Today</span>
+                  <span className="font-bold font-mono text-slate-900 dark:text-white">
+                    <strong className="text-emerald-600 dark:text-emerald-400">{presentCount}</strong> / {enrolledCount}
+                  </span>
+                </div>
+                <div className="w-full h-2 bg-slate-200 dark:bg-darkbg-900 rounded-full overflow-hidden p-0.5 border border-slate-300 dark:border-slate-800">
+                  <div
+                    className="h-full bg-gradient-to-r from-violet-500 to-fuchsia-400 rounded-full transition-all duration-700"
                     style={{ width: `${percentage}%` }}
                   />
                 </div>

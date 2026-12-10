@@ -88,7 +88,14 @@ class StudentController extends Controller
             'emergency_contact_phone' => 'nullable|string|max:50',
             'blood_type' => 'nullable|string|max:10',
             'status' => 'nullable|string|max:30',
+            'requirements_complete' => 'nullable|boolean',
+            'requirements_notes' => 'nullable|string',
+            'application_source' => 'nullable|string|max:100',
+            'application_submitted_at' => 'nullable|date',
         ]);
+
+        // New registrations start as not enrolled until an admin approves them
+        $validated['status'] = $validated['status'] ?? 'PENDING';
 
         // Auto-generate a guaranteed unique school_id if empty or already exists
         if (empty($validated['school_id']) || Student::where('school_id', $validated['school_id'])->exists()) {
@@ -139,6 +146,10 @@ class StudentController extends Controller
             'emergency_contact_phone' => 'nullable|string|max:50',
             'blood_type' => 'nullable|string|max:10',
             'status' => 'nullable|string|max:30',
+            'requirements_complete' => 'nullable|boolean',
+            'requirements_notes' => 'nullable|string',
+            'application_source' => 'nullable|string|max:100',
+            'application_submitted_at' => 'nullable|date',
         ]);
 
         if (isset($validated['school_id']) && $validated['school_id'] !== $student->school_id) {
@@ -209,7 +220,11 @@ class StudentController extends Controller
                     'emergency_contact_name' => !empty($row['emergency_contact_name']) ? trim($row['emergency_contact_name']) : null,
                     'emergency_contact_phone' => !empty($row['emergency_contact_phone']) ? trim($row['emergency_contact_phone']) : null,
                     'blood_type' => $row['blood_type'] ?? 'Unknown',
-                    'status' => $row['status'] ?? 'ACTIVE',
+                    'status' => $row['status'] ?? 'PENDING',
+                    'requirements_complete' => filter_var($row['requirements_complete'] ?? false, FILTER_VALIDATE_BOOL),
+                    'requirements_notes' => !empty($row['requirements_notes']) ? trim($row['requirements_notes']) : null,
+                    'application_source' => !empty($row['application_source']) ? trim($row['application_source']) : null,
+                    'application_submitted_at' => !empty($row['application_submitted_at']) ? $row['application_submitted_at'] : null,
                 ];
 
                 if ($record) {

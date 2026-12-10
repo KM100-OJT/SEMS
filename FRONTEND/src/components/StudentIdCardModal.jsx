@@ -140,7 +140,7 @@ function getCourseConfig(courseStrand = '') {
       Icon: Zap
     };
   }
-  if (normalized.includes('electronics')) {
+  if (normalized.includes('electronic')) {
     return {
       department: 'DEPT. OF ELECTRONICS TECHNOLOGY',
       shortCode: 'ECET',

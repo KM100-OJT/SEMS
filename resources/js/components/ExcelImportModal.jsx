@@ -178,7 +178,7 @@ export default function ExcelImportModal({
             emergency_contact_phone: student.emergency_contact_phone || '',
             rfid_uid: rfidUid,
             blood_type: student.blood_type || 'O+',
-            status: student.status || 'ACTIVE',
+            status: student.status || 'PENDING',
             photo_url: student.photo_url || ''
           });
         }
