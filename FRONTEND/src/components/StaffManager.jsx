@@ -360,6 +360,11 @@ export default function StaffManager({
                         <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/10 px-2.5 py-1 rounded-lg border border-indigo-200 dark:border-indigo-500/20">
                           {emp.employee_id}
                         </span>
+                        {emp.rfid_uid && (
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono mt-1">
+                            Card: {emp.rfid_uid}
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-3 px-4">
@@ -537,6 +542,26 @@ export default function StaffManager({
                     onChange={(e) => setFormData({ ...formData, employee_id: e.target.value })}
                     className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-indigo-500"
                   />
+                </div>
+              </div>
+
+              {/* NFC / RFID Card UID */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    NFC / RFID Card UID
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Tap card here or type UID (e.g. 04A1B2C3)"
+                    value={formData.rfid_uid}
+                    onChange={(e) => setFormData({ ...formData, rfid_uid: e.target.value })}
+                    onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+                    className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-indigo-500"
+                  />
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
+                    Tap the New Card on the NFC reader while this field is focused. Leave blank to auto-generate.
+                  </p>
                 </div>
               </div>
 

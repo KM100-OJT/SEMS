@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Employee;
+use App\Models\Student;
+use App\Support\CardUid;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -29,6 +31,7 @@ class EmployeeController extends Controller
                 $q->where('first_name', 'like', "%{$s}%")
                     ->orWhere('last_name', 'like', "%{$s}%")
                     ->orWhere('employee_id', 'like', "%{$s}%")
+                    ->orWhere('rfid_uid', 'like', "%{$s}%")
                     ->orWhere('position_title', 'like', "%{$s}%");
             });
         }
@@ -42,6 +45,7 @@ class EmployeeController extends Controller
     {
         $validated = $request->validate([
             'employee_id' => 'nullable|string|max:50|unique:employees,employee_id',
+            'rfid_uid' => 'nullable|string|max:100',
             'first_name' => 'required|string|max:100',
             'middle_name' => 'nullable|string|max:100',
             'last_name' => 'required|string|max:100',
@@ -70,6 +74,12 @@ class EmployeeController extends Controller
             $validated['employee_id'] = sprintf('%s-%s-%04d', $prefix, $year, $count);
         }
 
+        $cardUid = CardUid::normalize($validated['rfid_uid'] ?? null);
+        if ($cardUid === null || $this->cardUidExists($cardUid)) {
+            $cardUid = 'RFID-'.$validated['employee_id'];
+        }
+        $validated['rfid_uid'] = $cardUid;
+
         $validated['id'] = (string) Str::uuid();
         $validated['status'] = $validated['status'] ?? 'ACTIVE';
 
@@ -81,21 +91,23 @@ class EmployeeController extends Controller
     public function show(string $id): JsonResponse
     {
         $employee = Employee::find($id);
-        if (!$employee) {
+        if (! $employee) {
             return response()->json(['message' => 'Employee not found.'], 404);
         }
+
         return response()->json($employee);
     }
 
     public function update(Request $request, string $id): JsonResponse
     {
         $employee = Employee::find($id);
-        if (!$employee) {
+        if (! $employee) {
             return response()->json(['message' => 'Employee not found.'], 404);
         }
 
         $validated = $request->validate([
-            'employee_id' => 'nullable|string|max:50|unique:employees,employee_id,' . $employee->id,
+            'employee_id' => 'nullable|string|max:50|unique:employees,employee_id,'.$employee->id,
+            'rfid_uid' => 'nullable|string|max:100',
             'first_name' => 'sometimes|required|string|max:100',
             'middle_name' => 'nullable|string|max:100',
             'last_name' => 'sometimes|required|string|max:100',
@@ -113,15 +125,41 @@ class EmployeeController extends Controller
             'status' => 'nullable|string|max:20',
         ]);
 
+        if (array_key_exists('rfid_uid', $validated)) {
+            $cardUid = CardUid::normalize($validated['rfid_uid']);
+            if ($cardUid !== null && $this->cardUidExists($cardUid, $employee->id)) {
+                return response()->json(['message' => 'Card UID is already in use.'], 422);
+            }
+            $validated['rfid_uid'] = $cardUid;
+        }
+
         $employee->update($validated);
 
         return response()->json($employee);
     }
 
+    /**
+     * Check whether a NFC/RFID card UID is already assigned to another person.
+     */
+    private function cardUidExists(string $cardUid, ?string $ignoreEmployeeId = null): bool
+    {
+        $upper = strtoupper($cardUid);
+
+        $employeeExists = Employee::whereRaw('UPPER(rfid_uid) = ?', [$upper])
+            ->when($ignoreEmployeeId, fn ($q) => $q->where('id', '!=', $ignoreEmployeeId))
+            ->exists();
+
+        if ($employeeExists) {
+            return true;
+        }
+
+        return Student::whereRaw('UPPER(rfid_uid) = ?', [$upper])->exists();
+    }
+
     public function destroy(string $id): JsonResponse
     {
         $employee = Employee::find($id);
-        if (!$employee) {
+        if (! $employee) {
             return response()->json(['message' => 'Employee not found.'], 404);
         }
 
@@ -130,4 +168,3 @@ class EmployeeController extends Controller
         return response()->json(['message' => 'Employee deleted successfully.']);
     }
 }
-

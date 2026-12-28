@@ -3,6 +3,7 @@ import ConfirmationModal from './ConfirmationModal';
 import RegistrationFormScannerModal from './RegistrationFormScannerModal';
 import DirectPhotoCaptureModal from './DirectPhotoCaptureModal';
 import ExcelImportModal from './ExcelImportModal';
+import PhotoFolderImportModal from './PhotoFolderImportModal';
 import { exportStudentsToExcel } from '../lib/excelService';
 import { convertToGoogleDriveDirectImageUrl, isGoogleDriveUrl, getSafePhotoUrl, handleImageError } from '../lib/driveHelper';
 import { generateSmartSchoolId, generateSmartRfidUid, isValidSchoolId } from '../lib/idGenerator';
@@ -31,7 +32,8 @@ import {
   ScanLine,
   FileText,
   FileSpreadsheet,
-  Download
+  Download,
+  FolderOpen
 } from 'lucide-react';
 import { COURSE_OPTIONS, DIPLOMA_COURSES, NCII_COURSES } from '../lib/mockData';
 
@@ -48,6 +50,7 @@ export default function StudentManager({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isFormScannerOpen, setIsFormScannerOpen] = useState(false);
   const [isExcelImportOpen, setIsExcelImportOpen] = useState(false);
+  const [isPhotoFolderOpen, setIsPhotoFolderOpen] = useState(false);
   const [formScannedBanner, setFormScannedBanner] = useState(false);
   const [editingStudent, setEditingStudent] = useState(null);
   const [studentToDelete, setStudentToDelete] = useState(null);
@@ -372,6 +375,16 @@ export default function StudentManager({
           >
             <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
             <span>Import Excel</span>
+          </button>
+
+          {/* Secondary Action: Upload Photo Folder (match photos by name or School ID) */}
+          <button
+            onClick={() => setIsPhotoFolderOpen(true)}
+            className="flex items-center gap-2 px-4 py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-full text-xs font-bold transition shadow-xs active:scale-95"
+            title="Upload a folder of student photos. Photos are matched by file name (School ID or student name), then requirements are marked complete and students are enrolled."
+          >
+            <FolderOpen className="w-4 h-4 text-[#f97316]" />
+            <span>Upload Photo Folder</span>
           </button>
 
           {/* Secondary Action: Scan Registration Form (Styled matching KM100 clean portal pill) */}
@@ -845,13 +858,14 @@ export default function StudentManager({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    RFID UID (Optional)
+                    NFC / RFID Card UID (Optional)
                   </label>
                   <input
                     type="text"
                     value={formData.rfid_uid}
                     onChange={(e) => setFormData({ ...formData, rfid_uid: e.target.value })}
-                    placeholder="e.g. RFID-99109"
+                    placeholder="Tap card here or type UID (e.g. 04A1B2C3)"
+                    onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
                     className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
                   />
                 </div>
@@ -1143,6 +1157,14 @@ export default function StudentManager({
         onBatchAddStudents={onAddStudent}
         existingStudents={students}
         isSupabaseConfigured={isSupabaseConfigured}
+      />
+
+      {/* Photo Folder Import Modal (assign ID photos + complete requirements + enroll) */}
+      <PhotoFolderImportModal
+        isOpen={isPhotoFolderOpen}
+        onClose={() => setIsPhotoFolderOpen(false)}
+        students={students}
+        onUpdateStudent={onUpdateStudent}
       />
     </div>
   );

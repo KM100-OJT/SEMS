@@ -11,6 +11,7 @@ import SupabaseConfigModal from './components/SupabaseConfigModal';
 import AdminAuthModal from './components/AdminAuthModal';
 import ConfirmationModal from './components/ConfirmationModal';
 import { useBarcodeScanner } from './hooks/useBarcodeScanner';
+import { matchesCardUid } from './lib/idGenerator';
 import { dbService, getStoredSupabaseConfig, adminAuthService } from './lib/supabaseClient';
 import { Shield, Lock, LogOut, CheckCircle2, ShieldCheck } from 'lucide-react';
 
@@ -265,14 +266,14 @@ export default function App() {
     // 1. Instant Memory & Local Cache Lookup (0ms Response!)
     let person = students.find(s => 
       (s.school_id && s.school_id.toLowerCase() === cleanLower) ||
-      (s.rfid_uid && s.rfid_uid.toLowerCase() === cleanLower)
+      matchesCardUid(s.rfid_uid, cleanCode)
     );
     let isEmployee = false;
 
     if (!person) {
       person = employees.find(e => 
         (e.employee_id && e.employee_id.toLowerCase() === cleanLower) ||
-        (e.rfid_uid && e.rfid_uid.toLowerCase() === cleanLower)
+        matchesCardUid(e.rfid_uid, cleanCode)
       );
       if (person) isEmployee = true;
     }
@@ -381,8 +382,10 @@ export default function App() {
     try {
       const updated = await dbService.updateStudent(id, updatedData);
       setStudents((prev) => prev.map((s) => (s.id === id ? updated : s)));
+      return updated;
     } catch (err) {
       alert("Failed to update student: " + err.message);
+      return null;
     }
   };
 

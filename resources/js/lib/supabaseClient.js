@@ -5,7 +5,7 @@
 // ==============================================================================
 
 import { INITIAL_STUDENTS, INITIAL_LOGS } from './mockData';
-import { generateSmartSchoolId, generateSmartRfidUid, isValidSchoolId } from './idGenerator';
+import { generateSmartSchoolId, generateSmartRfidUid, matchesCardUid, isValidSchoolId } from './idGenerator';
 
 // Resolve the backend base URL.
 // - An explicit VITE_API_URL always wins (public deployments).
@@ -241,7 +241,7 @@ export const dbService = {
     const local = getLocalStudents();
     return local.find(
       s => (s.school_id && s.school_id.toLowerCase() === trimmed.toLowerCase()) ||
-           (s.rfid_uid && s.rfid_uid.toLowerCase() === trimmed.toLowerCase())
+           matchesCardUid(s.rfid_uid, trimmed)
     ) || null;
   },
 
@@ -547,7 +547,7 @@ export const dbService = {
     const localEmployees = getLocalEmployees();
     const emp = localEmployees.find(
       e => (e.employee_id && e.employee_id.toLowerCase() === trimmed.toLowerCase()) ||
-           (e.rfid_uid && e.rfid_uid.toLowerCase() === trimmed.toLowerCase())
+           matchesCardUid(e.rfid_uid, trimmed)
     );
     if (emp) {
       return { ...emp, person_type: 'EMPLOYEE', school_id: emp.employee_id };

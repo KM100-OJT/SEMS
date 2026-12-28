@@ -6,26 +6,30 @@ use App\Http\Controllers\Controller;
 use App\Models\AttendanceLog;
 use App\Models\Employee;
 use App\Models\Student;
+use App\Support\CardUid;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\DB;
 
 class ScanController extends Controller
 {
     public function scan(string $value): JsonResponse
     {
         $clean = trim($value);
-        if (!$clean) {
+        if (! $clean) {
             return response()->json(['message' => 'Scanned code is empty.'], 400);
         }
 
+        $cardUids = CardUid::uppercaseVariants($clean);
+
         // 1. Check Students
         $student = Student::where('school_id', $clean)
-            ->orWhere('rfid_uid', $clean)
+            ->orWhereIn(DB::raw('UPPER(rfid_uid)'), $cardUids)
             ->first();
 
         if ($student) {
             $data = $student->toArray();
             $data['person_type'] = 'STUDENT';
-            
+
             // Attach latest attendance log to eliminate extra network roundtrips
             $lastLog = AttendanceLog::where('student_id', $student->id)
                 ->orWhere('school_id', $student->school_id)
@@ -38,7 +42,7 @@ class ScanController extends Controller
 
         // 2. Check Employees / Staff / Instructors
         $employee = Employee::where('employee_id', $clean)
-            ->orWhere('rfid_uid', $clean)
+            ->orWhereIn(DB::raw('UPPER(rfid_uid)'), $cardUids)
             ->first();
 
         if ($employee) {
@@ -57,8 +61,7 @@ class ScanController extends Controller
         }
 
         return response()->json([
-            'message' => "Unrecognized ID '{$clean}'. No student or employee found with this credential."
+            'message' => "Unrecognized ID '{$clean}'. No student or employee found with this credential.",
         ], 404);
     }
 }
-

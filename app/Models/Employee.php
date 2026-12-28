@@ -14,11 +14,13 @@ class Employee extends Model
     protected $table = 'employees';
 
     protected $keyType = 'string';
+
     public $incrementing = false;
 
     protected $fillable = [
         'id',
         'employee_id',
+        'rfid_uid',
         'first_name',
         'middle_name',
         'last_name',
@@ -41,4 +43,3 @@ class Employee extends Model
         return $this->hasMany(AttendanceLog::class, 'employee_id', 'id');
     }
 }
-

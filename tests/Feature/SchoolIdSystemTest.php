@@ -9,6 +9,7 @@ use Tests\TestCase;
 class SchoolIdSystemTest extends TestCase
 {
     use RefreshDatabase;
+
     public function test_health_check_returns_success(): void
     {
         $response = $this->getJson('/api/health');
@@ -60,7 +61,7 @@ class SchoolIdSystemTest extends TestCase
             ->assertJsonFragment(['log_type' => 'IN']);
 
         // 5. Clean up test record
-        $this->deleteJson('/api/students/' . $studentId)->assertStatus(200);
+        $this->deleteJson('/api/students/'.$studentId)->assertStatus(200);
     }
 
     public function test_can_create_and_scan_employee(): void
@@ -84,7 +85,7 @@ class SchoolIdSystemTest extends TestCase
         $generatedCode = $createResponse->json('employee_id');
 
         // 2. Scan via unified /api/scan/{value}
-        $scanResponse = $this->getJson('/api/scan/' . $generatedCode);
+        $scanResponse = $this->getJson('/api/scan/'.$generatedCode);
         $scanResponse->assertStatus(200)
             ->assertJsonFragment(['person_type' => 'EMPLOYEE'])
             ->assertJsonFragment(['first_name' => 'Maria']);
@@ -101,7 +102,44 @@ class SchoolIdSystemTest extends TestCase
             ->assertJsonFragment(['person_type' => 'EMPLOYEE']);
 
         // 4. Delete Employee
-        $this->deleteJson('/api/employees/' . $employeeId)->assertStatus(200);
+        $this->deleteJson('/api/employees/'.$employeeId)->assertStatus(200);
+    }
+
+    public function test_can_scan_nfc_cards_for_student_and_employee(): void
+    {
+        $studentResponse = $this->postJson('/api/students', [
+            'school_id' => '2026-NFC001',
+            'rfid_uid' => '04:a1:b2:c3',
+            'first_name' => 'Nina',
+            'last_name' => 'Reyes',
+        ]);
+        $studentResponse->assertStatus(201)
+            ->assertJsonFragment(['rfid_uid' => '04A1B2C3']);
+
+        $employeeResponse = $this->postJson('/api/employees', [
+            'rfid_uid' => '04a1b2c4',
+            'first_name' => 'Pedro',
+            'last_name' => 'Cruz',
+            'role' => 'STAFF',
+        ]);
+        $employeeResponse->assertStatus(201)
+            ->assertJsonFragment(['rfid_uid' => '04A1B2C4']);
+
+        // Reader sends lowercase with separators; both people resolve.
+        $this->getJson('/api/scan/04-a1-b2-c3')
+            ->assertStatus(200)
+            ->assertJsonFragment(['person_type' => 'STUDENT', 'first_name' => 'Nina']);
+
+        $this->getJson('/api/scan/04:a1:b2:c4')
+            ->assertStatus(200)
+            ->assertJsonFragment(['person_type' => 'EMPLOYEE', 'first_name' => 'Pedro']);
+
+        // Attendance accepts the card UID directly and stores the person's real ID.
+        $this->postJson('/api/attendance', [
+            'school_id' => '04:A1:B2:C4',
+            'log_type' => 'IN',
+        ])->assertStatus(201)
+            ->assertJsonFragment(['person_type' => 'EMPLOYEE', 'school_id' => $employeeResponse->json('employee_id')]);
     }
 
     public function test_admin_auth_flow(): void

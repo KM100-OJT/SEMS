@@ -7,9 +7,11 @@ use App\Models\AttendanceLog;
 use App\Models\Employee;
 use App\Models\Student;
 use App\Services\AttendanceWebhook;
+use App\Support\CardUid;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -43,7 +45,7 @@ class IntegrationController extends Controller
         $query = Student::query();
 
         if ($request->filled('search')) {
-            $term = '%' . trim((string) $request->string('search')) . '%';
+            $term = '%'.trim((string) $request->string('search')).'%';
             $query->where(function ($q) use ($term) {
                 $q->where('school_id', 'LIKE', $term)
                     ->orWhere('rfid_uid', 'LIKE', $term)
@@ -83,7 +85,7 @@ class IntegrationController extends Controller
     {
         $student = $this->findStudent($identifier);
 
-        if (!$student) {
+        if (! $student) {
             return response()->json(['message' => 'Student not found.'], 404);
         }
 
@@ -121,7 +123,7 @@ class IntegrationController extends Controller
 
         $schoolId = trim((string) ($validated['school_id'] ?? ''));
         $student = $schoolId !== '' ? Student::where('school_id', $schoolId)->first() : null;
-        if (!$student && !empty($validated['rfid_uid'])) {
+        if (! $student && ! empty($validated['rfid_uid'])) {
             $student = Student::where('rfid_uid', $validated['rfid_uid'])->first();
         }
 
@@ -147,7 +149,7 @@ class IntegrationController extends Controller
 
         if ($student) {
             // Keep an already-approved enrollment; otherwise stay PENDING until admin confirms.
-            if (!in_array(strtoupper((string) $student->status), self::ENROLLED_STATUSES, true)) {
+            if (! in_array(strtoupper((string) $student->status), self::ENROLLED_STATUSES, true)) {
                 $payload['status'] = 'PENDING';
             }
             $student->update($payload);
@@ -165,7 +167,9 @@ class IntegrationController extends Controller
                 } while (Student::where('school_id', $candidateId)->exists());
                 $payload['school_id'] = $candidateId;
             }
-            $payload['rfid_uid'] = !empty($validated['rfid_uid']) ? $validated['rfid_uid'] : 'RFID-' . $payload['school_id'];
+            $payload['rfid_uid'] = ! empty($validated['rfid_uid'])
+                ? CardUid::normalize($validated['rfid_uid'])
+                : 'RFID-'.$payload['school_id'];
             $student = Student::create($payload);
         }
 
@@ -254,26 +258,32 @@ class IntegrationController extends Controller
             'remarks' => 'nullable|string',
         ]);
 
-        $timestamp = !empty($validated['timestamp'])
+        $timestamp = ! empty($validated['timestamp'])
             ? Carbon::parse($validated['timestamp'])->timezone(config('app.timezone', 'Asia/Manila'))
             : Carbon::now();
 
         $personType = 'STUDENT';
         $studentId = null;
         $employeeId = null;
+        $identifier = trim($validated['school_id']);
 
-        $student = $this->findStudent($validated['school_id']);
+        $student = $this->findStudent($identifier);
         if ($student) {
             $studentId = $student->id;
+            $identifier = $student->school_id;
         } else {
-            $employee = Employee::where('employee_id', $validated['school_id'])->first();
-            if (!$employee) {
+            $cardUids = CardUid::uppercaseVariants($identifier);
+            $employee = Employee::where('employee_id', $identifier)
+                ->orWhereIn(DB::raw('UPPER(rfid_uid)'), $cardUids)
+                ->first();
+            if (! $employee) {
                 return response()->json([
                     'message' => 'No student or employee matches the supplied school_id.',
                 ], 404);
             }
             $personType = 'EMPLOYEE';
             $employeeId = $employee->id;
+            $identifier = $employee->employee_id;
         }
 
         // Partner taps are not echoed back to the partner, so no model events.
@@ -282,7 +292,7 @@ class IntegrationController extends Controller
             'person_type' => $personType,
             'student_id' => $studentId,
             'employee_id' => $employeeId,
-            'school_id' => $validated['school_id'],
+            'school_id' => $identifier,
             'log_type' => strtoupper($validated['log_type']),
             'log_date' => $timestamp->toDateString(),
             'timestamp' => $timestamp,
@@ -382,7 +392,7 @@ class IntegrationController extends Controller
         }
 
         return Student::where('school_id', $identifier)
-            ->orWhere('rfid_uid', $identifier)
+            ->orWhereIn(DB::raw('UPPER(rfid_uid)'), CardUid::uppercaseVariants($identifier))
             ->first();
     }
 

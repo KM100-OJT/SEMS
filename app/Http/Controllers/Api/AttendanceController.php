@@ -6,9 +6,11 @@ use App\Http\Controllers\Controller;
 use App\Models\AttendanceLog;
 use App\Models\Employee;
 use App\Models\Student;
+use App\Support\CardUid;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class AttendanceController extends Controller
@@ -43,7 +45,7 @@ class AttendanceController extends Controller
             $date = $request->date;
             $query->where(function ($q) use ($date) {
                 $q->where('log_date', $date)
-                  ->orWhereDate('timestamp', $date);
+                    ->orWhereDate('timestamp', $date);
             });
         }
 
@@ -73,29 +75,51 @@ class AttendanceController extends Controller
             'remarks' => 'nullable|string',
         ]);
 
-        $personType = $validated['person_type'] ?? 'STUDENT';
+        $requestedType = $validated['person_type'] ?? null;
+        $personType = $requestedType ?? 'STUDENT';
         $studentId = $validated['student_id'] ?? null;
         $employeeId = $validated['employee_id'] ?? null;
+        $identifier = trim($validated['school_id']);
+        $cardUids = CardUid::uppercaseVariants($identifier);
 
-        // Auto-resolve person if IDs not directly provided
-        if ($personType === 'EMPLOYEE' || !empty($employeeId)) {
-            $personType = 'EMPLOYEE';
-            if (!$employeeId) {
-                $emp = Employee::where('employee_id', $validated['school_id'])->first();
-                $employeeId = $emp?->id;
+        // Auto-resolve person by school/employee ID or NFC card UID when IDs are not given
+        if (! $studentId && ! $employeeId) {
+            $student = null;
+            $employee = null;
+
+            if ($requestedType !== 'EMPLOYEE') {
+                $student = Student::where('school_id', $identifier)
+                    ->orWhereIn(DB::raw('UPPER(rfid_uid)'), $cardUids)
+                    ->first();
+            }
+
+            if (! $student && $requestedType !== 'STUDENT') {
+                $employee = Employee::where('employee_id', $identifier)
+                    ->orWhereIn(DB::raw('UPPER(rfid_uid)'), $cardUids)
+                    ->first();
+            }
+
+            if ($student) {
+                $personType = 'STUDENT';
+                $studentId = $student->id;
+                $identifier = $student->school_id;
+            } elseif ($employee) {
+                $personType = 'EMPLOYEE';
+                $employeeId = $employee->id;
+                $identifier = $employee->employee_id;
             }
         } else {
-            $personType = 'STUDENT';
-            if (!$studentId) {
-                $stu = Student::where('school_id', $validated['school_id'])->first();
-                $studentId = $stu?->id;
+            if ($employeeId || $requestedType === 'EMPLOYEE') {
+                $personType = 'EMPLOYEE';
+            } else {
+                $personType = 'STUDENT';
             }
         }
 
-        $ts = !empty($validated['timestamp'])
+        $ts = ! empty($validated['timestamp'])
             ? Carbon::parse($validated['timestamp'])->timezone(config('app.timezone', 'Asia/Manila'))
             : Carbon::now();
-        $logDate = !empty($validated['log_date'])
+        $logDate = ! empty($validated['log_date'])
             ? Carbon::parse($validated['log_date'])->toDateString()
             : $ts->toDateString();
 
@@ -104,7 +128,7 @@ class AttendanceController extends Controller
             'person_type' => $personType,
             'student_id' => $studentId,
             'employee_id' => $employeeId,
-            'school_id' => $validated['school_id'],
+            'school_id' => $identifier,
             'log_type' => $validated['log_type'],
             'log_date' => $logDate,
             'timestamp' => $ts,

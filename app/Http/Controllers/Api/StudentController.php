@@ -4,8 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Student;
+use App\Support\CardUid;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class StudentController extends Controller
@@ -15,15 +17,15 @@ class StudentController extends Controller
         $query = Student::query();
 
         if ($request->filled('search')) {
-            $term = '%' . trim($request->search) . '%';
+            $term = '%'.trim($request->search).'%';
             $query->where(function ($q) use ($term) {
                 $q->where('school_id', 'LIKE', $term)
-                  ->orWhere('rfid_uid', 'LIKE', $term)
-                  ->orWhere('first_name', 'LIKE', $term)
-                  ->orWhere('last_name', 'LIKE', $term)
-                  ->orWhere('middle_name', 'LIKE', $term)
-                  ->orWhere('section', 'LIKE', $term)
-                  ->orWhere('course_strand', 'LIKE', $term);
+                    ->orWhere('rfid_uid', 'LIKE', $term)
+                    ->orWhere('first_name', 'LIKE', $term)
+                    ->orWhere('last_name', 'LIKE', $term)
+                    ->orWhere('middle_name', 'LIKE', $term)
+                    ->orWhere('section', 'LIKE', $term)
+                    ->orWhere('course_strand', 'LIKE', $term);
             });
         }
 
@@ -44,7 +46,7 @@ class StudentController extends Controller
     {
         $student = Student::with('attendanceLogs')->find($id);
 
-        if (!$student) {
+        if (! $student) {
             return response()->json(['message' => 'Student not found.'], 404);
         }
 
@@ -54,15 +56,15 @@ class StudentController extends Controller
     public function scan(string $value): JsonResponse
     {
         $clean = trim($value);
-        if (!$clean) {
+        if (! $clean) {
             return response()->json(['message' => 'Scanned value is empty.'], 400);
         }
 
         $student = Student::where('school_id', $clean)
-            ->orWhere('rfid_uid', $clean)
+            ->orWhereIn(DB::raw('UPPER(rfid_uid)'), CardUid::uppercaseVariants($clean))
             ->first();
 
-        if (!$student) {
+        if (! $student) {
             return response()->json(['message' => 'Student not found.'], 404);
         }
 
@@ -110,8 +112,9 @@ class StudentController extends Controller
         }
 
         // Auto-generate RFID if empty or already exists
-        if (empty($validated['rfid_uid']) || Student::where('rfid_uid', $validated['rfid_uid'])->exists()) {
-            $validated['rfid_uid'] = 'RFID-' . $validated['school_id'];
+        $validated['rfid_uid'] = CardUid::normalize($validated['rfid_uid'] ?? null);
+        if (empty($validated['rfid_uid']) || Student::whereRaw('UPPER(rfid_uid) = ?', [strtoupper($validated['rfid_uid'])])->exists()) {
+            $validated['rfid_uid'] = 'RFID-'.$validated['school_id'];
         }
 
         $validated['id'] = (string) Str::uuid();
@@ -125,7 +128,7 @@ class StudentController extends Controller
     {
         $student = Student::find($id);
 
-        if (!$student) {
+        if (! $student) {
             return response()->json(['message' => 'Student not found.'], 404);
         }
 
@@ -158,6 +161,16 @@ class StudentController extends Controller
             }
         }
 
+        if (array_key_exists('rfid_uid', $validated)) {
+            $cardUid = CardUid::normalize($validated['rfid_uid']);
+            if ($cardUid !== null && Student::whereRaw('UPPER(rfid_uid) = ?', [strtoupper($cardUid)])
+                ->where('id', '!=', $id)
+                ->exists()) {
+                return response()->json(['message' => 'Card UID is already in use.'], 422);
+            }
+            $validated['rfid_uid'] = $cardUid;
+        }
+
         $student->update($validated);
 
         return response()->json($student);
@@ -167,7 +180,7 @@ class StudentController extends Controller
     {
         $student = Student::find($id);
 
-        if (!$student) {
+        if (! $student) {
             return response()->json(['message' => 'Student not found.'], 404);
         }
 
@@ -179,7 +192,7 @@ class StudentController extends Controller
     public function bulk(Request $request): JsonResponse
     {
         $studentsData = $request->input('students', []);
-        if (!is_array($studentsData) || empty($studentsData)) {
+        if (! is_array($studentsData) || empty($studentsData)) {
             return response()->json(['message' => 'No student records provided.'], 400);
         }
 
@@ -193,11 +206,11 @@ class StudentController extends Controller
                 $firstName = trim($row['first_name'] ?? '');
                 $lastName = trim($row['last_name'] ?? '');
 
-                if (!$firstName && !$lastName) {
+                if (! $firstName && ! $lastName) {
                     continue;
                 }
 
-                if (!$schoolId) {
+                if (! $schoolId) {
                     $year = date('Y');
                     $schoolId = sprintf('%s-%05d', $year, rand(10000, 99999));
                 }
@@ -206,25 +219,25 @@ class StudentController extends Controller
 
                 $payload = [
                     'school_id' => $schoolId,
-                    'rfid_uid' => !empty($row['rfid_uid']) ? trim($row['rfid_uid']) : ($record ? $record->rfid_uid : 'RFID-' . strtoupper(Str::random(8))),
+                    'rfid_uid' => ! empty($row['rfid_uid']) ? CardUid::normalize(trim($row['rfid_uid'])) : ($record ? $record->rfid_uid : 'RFID-'.strtoupper(Str::random(8))),
                     'first_name' => $firstName,
-                    'middle_name' => !empty($row['middle_name']) ? trim($row['middle_name']) : null,
+                    'middle_name' => ! empty($row['middle_name']) ? trim($row['middle_name']) : null,
                     'last_name' => $lastName,
                     'gender' => $row['gender'] ?? 'Unspecified',
                     'grade_level' => $row['grade_level'] ?? 'N/A',
                     'section' => $row['section'] ?? 'N/A',
                     'course_strand' => $row['course_strand'] ?? 'Computer Engineering Technology (3 Year Diploma)',
-                    'email' => !empty($row['email']) ? trim($row['email']) : null,
-                    'contact_number' => !empty($row['contact_number']) ? trim($row['contact_number']) : null,
-                    'photo_url' => !empty($row['photo_url']) ? trim($row['photo_url']) : null,
-                    'emergency_contact_name' => !empty($row['emergency_contact_name']) ? trim($row['emergency_contact_name']) : null,
-                    'emergency_contact_phone' => !empty($row['emergency_contact_phone']) ? trim($row['emergency_contact_phone']) : null,
+                    'email' => ! empty($row['email']) ? trim($row['email']) : null,
+                    'contact_number' => ! empty($row['contact_number']) ? trim($row['contact_number']) : null,
+                    'photo_url' => ! empty($row['photo_url']) ? trim($row['photo_url']) : null,
+                    'emergency_contact_name' => ! empty($row['emergency_contact_name']) ? trim($row['emergency_contact_name']) : null,
+                    'emergency_contact_phone' => ! empty($row['emergency_contact_phone']) ? trim($row['emergency_contact_phone']) : null,
                     'blood_type' => $row['blood_type'] ?? 'Unknown',
                     'status' => $row['status'] ?? 'PENDING',
                     'requirements_complete' => filter_var($row['requirements_complete'] ?? false, FILTER_VALIDATE_BOOL),
-                    'requirements_notes' => !empty($row['requirements_notes']) ? trim($row['requirements_notes']) : null,
-                    'application_source' => !empty($row['application_source']) ? trim($row['application_source']) : null,
-                    'application_submitted_at' => !empty($row['application_submitted_at']) ? $row['application_submitted_at'] : null,
+                    'requirements_notes' => ! empty($row['requirements_notes']) ? trim($row['requirements_notes']) : null,
+                    'application_source' => ! empty($row['application_source']) ? trim($row['application_source']) : null,
+                    'application_submitted_at' => ! empty($row['application_submitted_at']) ? $row['application_submitted_at'] : null,
                 ];
 
                 if ($record) {
@@ -236,7 +249,7 @@ class StudentController extends Controller
                     $created++;
                 }
             } catch (\Throwable $e) {
-                $errors[] = "Row #{$index}: " . $e->getMessage();
+                $errors[] = "Row #{$index}: ".$e->getMessage();
             }
         }
 
@@ -244,21 +257,21 @@ class StudentController extends Controller
             'message' => "Import complete. Created: {$created}, Updated: {$updated}.",
             'created' => $created,
             'updated' => $updated,
-            'errors' => $errors
+            'errors' => $errors,
         ]);
     }
 
     public function purgeMock(): JsonResponse
     {
         $mockNames = ['Sophia', 'Alexander', 'Isabella', 'Marcus', 'Chloe', 'Gabriel', 'Jasmine'];
-        
+
         $deleted = Student::whereIn('first_name', $mockNames)
             ->orWhere('school_id', 'LIKE', '2024-1000%')
             ->delete();
 
         return response()->json([
             'message' => "Purged {$deleted} mock student records.",
-            'deleted' => $deleted
+            'deleted' => $deleted,
         ]);
     }
 }
