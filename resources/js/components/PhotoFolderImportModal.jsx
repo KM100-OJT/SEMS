@@ -11,8 +11,12 @@ import {
   Users
 } from 'lucide-react';
 import { extractPhotoFromPdfFile, isPdfFile } from '../lib/pdfPhotoHelper';
+import { dbService } from '../lib/supabaseClient';
 
 const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'];
+const NEW_STUDENT_PREFIX = '__new__';
+const GENERIC_FILE_BASE = /^(img|image|photo|pic|picture|scan|scanned|doc|document|unnamed|untitled|file|screenshot|capture|whatsapp image)[\s_-]*\d*$/i;
+const SCHOOL_ID_PATTERN = /^\d{4}[-_\s]?\d{4,6}$/;
 
 function isImageFile(file) {
   if (!file) return false;
@@ -22,16 +26,18 @@ function isImageFile(file) {
 }
 
 // Recursively collect ALL files from a folder handle (File System Access API).
-// Every file is returned, including files with no image extension.
-async function collectAllFiles(dirHandle, out) {
+// Each entry keeps the names of its parent folders (nearest folder first) so
+// photos named Image_00001.jpg can still match a student by their folder name.
+async function collectAllFiles(dirHandle, out, parentNames = []) {
+  const currentPath = [...parentNames, dirHandle.name];
   try {
     for await (const entry of dirHandle.values()) {
       if (entry.kind === 'directory') {
-        await collectAllFiles(entry, out);
+        await collectAllFiles(entry, out, currentPath);
       } else if (entry.kind === 'file') {
         try {
           const file = await entry.getFile();
-          out.push(file);
+          out.push({ file, folderNames: [...currentPath].reverse() });
         } catch (err) {
           // Skip unreadable files.
         }
@@ -39,6 +45,49 @@ async function collectAllFiles(dirHandle, out) {
     }
   } catch (err) {
     // Skip folders we cannot read.
+  }
+}
+
+function folderNamesFromRelativePath(relativePath) {
+  if (!relativePath) return [];
+  const parts = String(relativePath).split(/[\\/]/).filter(Boolean);
+  parts.pop(); // remove file name
+  return parts.reverse(); // nearest folder first
+}
+
+async function collectDroppedEntries(entries, out, parentNames = []) {
+  for (const entry of entries) {
+    if (!entry) continue;
+    if (entry.isDirectory) {
+      const reader = entry.createReader();
+      const children = [];
+      // readEntries returns at most 100 entries per call.
+      for (;;) {
+        const batch = await new Promise((resolve) => reader.readEntries(resolve, () => resolve([])));
+        if (!batch || batch.length === 0) break;
+        children.push(...batch);
+      }
+      const nextPath = [...parentNames, entry.name];
+      for (const child of children) {
+        if (child.isDirectory) {
+          await collectDroppedEntries([child], out, nextPath);
+        } else if (child.isFile) {
+          try {
+            const file = await new Promise((resolve, reject) => child.file(resolve, reject));
+            out.push({ file, folderNames: [...nextPath].reverse() });
+          } catch (err) {
+            // Skip unreadable files.
+          }
+        }
+      }
+    } else if (entry.isFile) {
+      try {
+        const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+        out.push({ file, folderNames: [...parentNames].reverse() });
+      } catch (err) {
+        // Skip unreadable files.
+      }
+    }
   }
 }
 
@@ -98,6 +147,217 @@ function findStudentForFile(fileName, students) {
   return null;
 }
 
+// Fallback: many folders are named after the student (e.g. "SINANGOTE JOMEL")
+// while the images inside are generic (e.g. "Image_00001.jpg").
+function findStudentForFolderNames(folderNames, students) {
+  for (const folderName of folderNames || []) {
+    const raw = String(folderName || '').trim();
+    if (!raw) continue;
+
+    // 1. Full folder name exactly matches a School ID or student name.
+    const match = findStudentForFile(`${raw}.jpg`, students);
+    if (match) return { student: match.student, matchedBy: 'Folder name' };
+
+    // 2. Folder name contains the School ID or full student name.
+    const norm = normalizeKey(raw);
+    if (!norm) continue;
+    const byIdInside = students.find((s) => {
+      const key = normalizeKey(s.school_id);
+      return key && key.length >= 4 && norm.includes(key);
+    });
+    if (byIdInside) return { student: byIdInside, matchedBy: 'Folder name' };
+
+    const byNameInside = students.find((s) =>
+      buildNameKeys(s).some((key) => key.length >= 6 && norm.includes(key))
+    );
+    if (byNameInside) return { student: byNameInside, matchedBy: 'Folder name' };
+  }
+  return null;
+}
+
+function titleCase(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
+}
+
+function parsePersonName(raw) {
+  const cleaned = String(raw || '')
+    .replace(/\.[^.]+$/, '')
+    .replace(/[_\-.]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return null;
+
+  if (cleaned.includes(',')) {
+    const [lastPart, ...rest] = cleaned.split(',');
+    const last = lastPart.trim();
+    const first = rest.join(' ').trim();
+    if (!first && !last) return null;
+    return {
+      first_name: titleCase(first || last),
+      last_name: titleCase(last)
+    };
+  }
+
+  const tokens = cleaned.split(' ').filter(Boolean);
+  if (tokens.length === 0) return null;
+  return {
+    first_name: titleCase(tokens[0]),
+    last_name: titleCase(tokens.slice(1).join(' '))
+  };
+}
+
+// Build a new student record from an unmatched file name or its parent folder name.
+// Generic camera/scan names (Image_00001.jpg) use the folder name instead.
+function deriveNewStudent(fileName, folderNames) {
+  const base = String(fileName || '').replace(/\.[^.]+$/, '').trim();
+  const baseIsSchoolId = SCHOOL_ID_PATTERN.test(base);
+  const baseIsGeneric = !base || GENERIC_FILE_BASE.test(base) || baseIsSchoolId;
+
+  let nameParts = null;
+  let nameSource = '';
+  if (!baseIsGeneric) {
+    nameParts = parsePersonName(base);
+    nameSource = 'File name';
+  }
+  if (!nameParts) {
+    for (const folderName of folderNames || []) {
+      const raw = String(folderName || '').trim();
+      if (!raw) continue;
+      if (GENERIC_FILE_BASE.test(raw) || SCHOOL_ID_PATTERN.test(raw)) continue;
+      const parsed = parsePersonName(raw);
+      if (parsed) {
+        nameParts = parsed;
+        nameSource = 'Folder name';
+        break;
+      }
+    }
+  }
+  if (!nameParts && base) {
+    nameParts = { first_name: titleCase(base), last_name: '' };
+    nameSource = 'File name';
+  }
+  if (!nameParts) return null;
+
+  const schoolId = baseIsSchoolId ? base.replace(/[_\s]/g, '-') : '';
+  const firstName = nameParts.first_name || 'Student';
+  let lastName = nameParts.last_name || '';
+  if (!lastName && !schoolId) {
+    lastName = '';
+  }
+  const key = normalizeKey(`${firstName}${lastName}${schoolId}`);
+  if (!key) return null;
+
+  return {
+    key,
+    first_name: firstName,
+    last_name: lastName || (schoolId ? schoolId : ''),
+    school_id: schoolId,
+    source: nameSource
+  };
+}
+
+function newStudentLabel(newStudent) {
+  return `${newStudent.first_name || ''} ${newStudent.last_name || ''}`.trim();
+}
+
+function detectRequirementType(fileName, folderNames = []) {
+  const text = [fileName, ...(folderNames || [])].join(' ').toLowerCase();
+  const rules = [
+    [/birth|psa|nso/, 'Birth Certificate'],
+    [/form[\s_-]?137|transcript|tor\b/, 'Form 137 / Transcript'],
+    [/form[\s_-]?138|report[\s_-]?card/, 'Form 138 / Report Card'],
+    [/good[\s_-]?moral/, 'Good Moral Certificate'],
+    [/valid[\s_-]?id|id[\s_-]?card/, 'Valid ID'],
+    [/barangay/, 'Barangay Clearance'],
+    [/medical|health/, 'Medical Certificate'],
+    [/diploma/, 'Diploma'],
+    [/certificate/, 'Certificate'],
+    [/2x2|1x1/, 'ID Photo'],
+    [/registration|enrollment|application/, 'Registration Form']
+  ];
+  for (const [pattern, label] of rules) {
+    if (pattern.test(text)) return label;
+  }
+  return 'Photo / Requirement';
+}
+
+// Read the batch number from the folder/file name. Most requirement folders are
+// named with a batch code such as "RQM49-TWSP-0722-0212", "BATCH 2", etc.
+function detectBatchNumber(fileName, folderNames = []) {
+  const patterns = [
+    /\bRQM[\s._-]*\d[\w.-]*(?:-[\w.]+)*/i,
+    /\bTWSP[\s._-]*[A-Z0-9]+(?:-[A-Z0-9]+)*/i,
+    /\bBATCH[\s._-]*[A-Z0-9]+/i,
+    /\bLOT[\s._-]*[A-Z0-9]+/i
+  ];
+
+  const candidates = [
+    ...(folderNames || []).slice().reverse(),
+    String(fileName || '').replace(/\.[^.]+$/, '')
+  ];
+
+  for (const raw of candidates) {
+    const name = String(raw || '').trim();
+    if (!name || GENERIC_FILE_BASE.test(name) || SCHOOL_ID_PATTERN.test(name)) continue;
+
+    for (const pattern of patterns) {
+      const match = name.match(pattern);
+      if (match) return match[0].replace(/[\s._-]+$/, '').toUpperCase();
+    }
+
+    // Generic batch-like code such as "2026-ABC-01" (must have letters + digits
+    // and separators, and must not contain spaces like a person's name).
+    if (
+      !/\s/.test(name) &&
+      /^[A-Z0-9]+(?:[-_][A-Z0-9]+)+$/i.test(name) &&
+      /[A-Z]/i.test(name) &&
+      /\d/.test(name)
+    ) {
+      return name.toUpperCase();
+    }
+  }
+  return '';
+}
+
+function getDataUrlMime(dataUrl) {
+  const match = /^data:([^;,]+)/i.exec(String(dataUrl || ''));
+  return match ? match[1] : null;
+}
+
+// Grab dropped entries synchronously during the drop event (the browser may
+// clear dataTransfer afterward), then read folders recursively asynchronously.
+function snapshotDroppedItems(dataTransfer) {
+  const entries = [];
+  const items = Array.from(dataTransfer?.items || []);
+  for (const item of items) {
+    try {
+      const entry = item.webkitGetAsEntry?.();
+      if (entry) entries.push(entry);
+    } catch (err) {
+      // Ignore items that are not file system entries.
+    }
+  }
+  const plainFiles = Array.from(dataTransfer?.files || []).map((file) => ({
+    file,
+    folderNames: folderNamesFromRelativePath(file.webkitRelativePath || '')
+  }));
+  return { entries, plainFiles };
+}
+
+function normalizeSelectedItems(fileList) {
+  const items = Array.from(fileList || []);
+  return items.map((item) => {
+    if (item && item.file && Array.isArray(item.folderNames)) return item;
+    const file = item;
+    return {
+      file,
+      folderNames: folderNamesFromRelativePath(file?.webkitRelativePath || '')
+    };
+  });
+}
+
 function compressImageFile(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -147,13 +407,15 @@ export default function PhotoFolderImportModal({
   isOpen,
   onClose,
   students = [],
-  onUpdateStudent
+  onUpdateStudent,
+  onAddStudent
 }) {
   const [rows, setRows] = useState([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [processStatus, setProcessStatus] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [markEnrolled, setMarkEnrolled] = useState(true);
+  const [markRequirementsComplete, setMarkRequirementsComplete] = useState(true);
   const [isApplying, setIsApplying] = useState(false);
   const [applyProgress, setApplyProgress] = useState({ done: 0, total: 0 });
   const [resultSummary, setResultSummary] = useState(null);
@@ -169,6 +431,7 @@ export default function PhotoFolderImportModal({
     setProcessStatus('');
     setErrorMessage('');
     setMarkEnrolled(true);
+    setMarkRequirementsComplete(true);
     setIsApplying(false);
     setApplyProgress({ done: 0, total: 0 });
     setResultSummary(null);
@@ -217,34 +480,48 @@ export default function PhotoFolderImportModal({
   };
 
   const handleFilesSelected = async (fileList) => {
-    const files = Array.from(fileList || []);
+    const items = normalizeSelectedItems(fileList);
     setErrorMessage('');
     setResultSummary(null);
 
-    if (files.length === 0) {
+    if (items.length === 0) {
       setErrorMessage('No files were found. Choose a folder with student photos.');
       return;
     }
 
     setIsProcessing(true);
-    const usedStudentIds = new Set();
     const nextRows = [];
 
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      setProcessStatus(`Reading file ${i + 1} of ${files.length}: ${file.name}`);
+    for (let i = 0; i < items.length; i++) {
+      const { file, folderNames } = items[i];
+      setProcessStatus(`Reading file ${i + 1} of ${items.length}: ${file.name}`);
+
+      const pdf = isPdfFile(file);
+      if (!pdf && !isImageFile(file)) {
+        nextRows.push({
+          fileName: file.name,
+          folderNames,
+          previewUrl: '',
+          matchedBy: '',
+          studentId: '',
+          newStudent: null,
+          skipped: true,
+          note: 'Skipped: not an image or PDF file.'
+        });
+        continue;
+      }
 
       let photoUrl = '';
-      const pdf = isPdfFile(file);
       try {
         photoUrl = pdf ? await extractPhotoFromPdfFile(file) : await compressImageFile(file);
       } catch (err) {
         nextRows.push({
           fileName: file.name,
+          folderNames,
           previewUrl: '',
           matchedBy: '',
           studentId: '',
-          duplicate: false,
+          newStudent: null,
           skipped: true,
           note: pdf ? 'Skipped: could not read this PDF file.' : 'Skipped: not a readable image file.'
         });
@@ -254,49 +531,74 @@ export default function PhotoFolderImportModal({
       if (!photoUrl) {
         nextRows.push({
           fileName: file.name,
+          folderNames,
           previewUrl: '',
           matchedBy: '',
           studentId: '',
-          duplicate: false,
+          newStudent: null,
           skipped: true,
           note: pdf ? 'Skipped: this PDF has no readable photo.' : 'Skipped: not a readable image file.'
         });
         continue;
       }
 
-      const match = findStudentForFile(file.name, students);
+      const batchNumber = detectBatchNumber(file.name, folderNames);
+      const requirementType = detectRequirementType(file.name, folderNames);
+
+      // Match by file name first (School ID / student name), then fall back to
+      // the name of the folder the photo came from.
+      let match = findStudentForFile(file.name, students);
       if (!match) {
-        nextRows.push({
-          fileName: file.name,
-          previewUrl: photoUrl,
-          matchedBy: '',
-          studentId: '',
-          duplicate: false,
-          note: 'No matching student found. Pick a student below.'
-        });
-        continue;
+        match = findStudentForFolderNames(folderNames, students);
       }
 
-      if (usedStudentIds.has(match.student.id)) {
+      if (match) {
         nextRows.push({
           fileName: file.name,
+          folderNames,
           previewUrl: photoUrl,
           matchedBy: match.matchedBy,
-          studentId: '',
-          duplicate: true,
-          note: `Already used by an earlier photo (${match.student.school_id}).`
+          studentId: match.student.id,
+          newStudent: null,
+          batchNumber,
+          requirementType,
+          skipped: false,
+          note: ''
         });
         continue;
       }
 
-      usedStudentIds.add(match.student.id);
+      // No existing student matches. Auto-create a new student from the file
+      // name (or the folder name for generic names like Image_00001.jpg).
+      // Multiple files in the same student folder share one new student.
+      const newStudent = deriveNewStudent(file.name, folderNames);
+      if (newStudent) {
+        nextRows.push({
+          fileName: file.name,
+          folderNames,
+          previewUrl: photoUrl,
+          matchedBy: newStudent.source === 'Folder name' ? 'Folder name (new student)' : 'File name (new student)',
+          studentId: '',
+          newStudent,
+          batchNumber,
+          requirementType,
+          skipped: false,
+          note: `New student will be created: ${newStudentLabel(newStudent)}`
+        });
+        continue;
+      }
+
       nextRows.push({
         fileName: file.name,
+        folderNames,
         previewUrl: photoUrl,
-        matchedBy: match.matchedBy,
-        studentId: match.student.id,
-        duplicate: false,
-        note: ''
+        matchedBy: '',
+        studentId: '',
+        newStudent: null,
+        batchNumber,
+        requirementType,
+        skipped: false,
+        note: 'No matching student found. Pick a student below.'
       });
     }
 
@@ -305,53 +607,167 @@ export default function PhotoFolderImportModal({
     setIsProcessing(false);
   };
 
-  const handleAssignStudent = (rowIndex, studentId) => {
+  const handleAssignStudent = (rowIndex, value) => {
     setRows((prev) =>
-      prev.map((row, idx) => (idx === rowIndex ? { ...row, studentId, duplicate: false } : row))
+      prev.map((row, idx) => {
+        if (idx !== rowIndex) return row;
+        if (value && value.startsWith(NEW_STUDENT_PREFIX)) {
+          return { ...row, studentId: '', newStudent: row.newStudent, note: '' };
+        }
+        if (!value) {
+          return { ...row, studentId: '', newStudent: null, note: 'No matching student found. Pick a student below.' };
+        }
+        return { ...row, studentId: value, newStudent: null, note: '' };
+      })
     );
   };
 
-  const matchedRows = rows.filter((r) => r.studentId && r.previewUrl);
-  const unmatchedRows = rows.filter((r) => !r.studentId && r.previewUrl);
+  const matchedRows = rows.filter((r) => (r.studentId || r.newStudent) && r.previewUrl);
+  const unmatchedRows = rows.filter((r) => !(r.studentId || r.newStudent) && r.previewUrl);
   const skippedRows = rows.filter((r) => !r.previewUrl);
 
   const handleApply = async () => {
     if (isApplying) return;
-    const targets = rows.filter((r) => r.studentId && r.previewUrl);
+    const targets = rows.filter((r) => (r.studentId || r.newStudent) && r.previewUrl);
     if (targets.length === 0) return;
 
     setIsApplying(true);
     setApplyProgress({ done: 0, total: targets.length });
-    let successCount = 0;
+    const updatedStudentIds = new Set();
+    const createdNewStudents = new Map();
+    const photoSetFor = new Set();
     const failures = [];
+    let requirementCount = 0;
+    let newStudentCount = 0;
+
+    const expectedStudentKeys = new Set(
+      targets.map((r) => (r.studentId ? r.studentId : `new:${r.newStudent.key}`))
+    );
 
     for (let i = 0; i < targets.length; i++) {
       const row = targets[i];
-      const student = students.find((s) => s.id === row.studentId);
+      let student = row.studentId ? students.find((s) => s.id === row.studentId) : null;
+      let skipStudentUpdate = false;
+
+      // Create the new student once per unique file/folder name.
+      if (!student && row.newStudent) {
+        const newKey = row.newStudent.key;
+        if (createdNewStudents.has(newKey)) {
+          student = createdNewStudents.get(newKey);
+          skipStudentUpdate = true;
+        } else if (typeof onAddStudent !== 'function') {
+          failures.push({ fileName: row.fileName, reason: 'Creating new students is not available.' });
+          setApplyProgress({ done: i + 1, total: targets.length });
+          continue;
+        } else {
+          try {
+            const submittedFiles = targets
+              .filter((t) => t.newStudent && t.newStudent.key === newKey)
+              .map((t) => t.fileName);
+            const batchNumber = row.batchNumber || detectBatchNumber(row.fileName, row.folderNames) || null;
+            const created = await onAddStudent({
+              first_name: row.newStudent.first_name,
+              last_name: row.newStudent.last_name || '',
+              school_id: row.newStudent.school_id || '',
+              batch_number: batchNumber,
+              photo_url: row.previewUrl,
+              status: markEnrolled ? 'ENROLLED' : 'PENDING',
+              requirements_complete: markRequirementsComplete,
+              requirements_notes: `Requirements submitted: ${submittedFiles.join(', ')}`,
+              application_source: 'photo_folder_upload',
+              application_submitted_at: new Date().toISOString()
+            });
+            if (!created) {
+              throw new Error('Server rejected the new student.');
+            }
+            createdNewStudents.set(newKey, created);
+            student = created;
+            skipStudentUpdate = true;
+            newStudentCount++;
+            updatedStudentIds.add(created.id);
+            photoSetFor.add(created.id);
+          } catch (err) {
+            failures.push({ fileName: row.fileName, reason: err?.message || 'Could not create student.' });
+            setApplyProgress({ done: i + 1, total: targets.length });
+            continue;
+          }
+        }
+      }
+
       if (!student) {
         failures.push({ fileName: row.fileName, reason: 'Student record no longer exists.' });
-      } else {
+        setApplyProgress({ done: i + 1, total: targets.length });
+        continue;
+      }
+
+      // The first uploaded file for a student becomes their ID photo and
+      // updates requirements/enrollment. Extra files only add requirement records.
+      if (!skipStudentUpdate && !photoSetFor.has(student.id)) {
         try {
-          const updateData = { ...student, photo_url: row.previewUrl };
-          if (markEnrolled) {
+          const rowBatch = row.batchNumber || detectBatchNumber(row.fileName, row.folderNames);
+          const updateData = {
+            ...student,
+            photo_url: row.previewUrl,
+            batch_number: rowBatch || student.batch_number || null
+          };
+          if (markRequirementsComplete) {
             updateData.requirements_complete = true;
+          }
+          if (markEnrolled) {
             updateData.status = 'ENROLLED';
           }
           const saved = await onUpdateStudent(student.id, updateData);
           if (saved === null) {
             failures.push({ fileName: row.fileName, reason: 'Server rejected the update.' });
           } else {
-            successCount++;
+            photoSetFor.add(student.id);
+            updatedStudentIds.add(student.id);
           }
         } catch (err) {
           failures.push({ fileName: row.fileName, reason: err?.message || 'Save failed.' });
         }
       }
+
+      // Persist every submitted file as a requirement record for the student.
+      try {
+        await dbService.createStudentRequirement(student.id, {
+          file_name: row.fileName,
+          requirement_type: row.requirementType || detectRequirementType(row.fileName, row.folderNames),
+          batch_number: row.batchNumber || detectBatchNumber(row.fileName, row.folderNames) || null,
+          folder_path: (row.folderNames || []).slice().reverse().join(' / ') || null,
+          file_data: row.previewUrl,
+          mime_type: getDataUrlMime(row.previewUrl),
+          source: 'photo_folder',
+          submitted_at: new Date().toISOString(),
+          notes: row.matchedBy ? `Matched by ${row.matchedBy}` : null
+        });
+        requirementCount++;
+      } catch (err) {
+        failures.push({
+          fileName: row.fileName,
+          reason: `Requirement record failed: ${err?.message || 'Save failed.'}`
+        });
+      }
+
       setApplyProgress({ done: i + 1, total: targets.length });
     }
 
     setIsApplying(false);
-    setResultSummary({ successCount, failures, total: targets.length, markEnrolled });
+    const batches = [...new Set(
+      targets
+        .map((r) => r.batchNumber || detectBatchNumber(r.fileName, r.folderNames))
+        .filter(Boolean)
+    )];
+    setResultSummary({
+      successCount: updatedStudentIds.size,
+      total: expectedStudentKeys.size,
+      requirementCount,
+      newStudentCount,
+      failures,
+      markEnrolled,
+      markRequirementsComplete,
+      batches
+    });
   };
 
   const totalMatched = matchedRows.length + unmatchedRows.length;
@@ -370,7 +786,7 @@ export default function PhotoFolderImportModal({
                 Upload Photo Folder
               </h3>
               <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                Set student photos from file names, complete requirements, and enroll
+                Set photos, create missing students, save each requirement, and enroll
               </p>
             </div>
           </div>
@@ -396,8 +812,12 @@ export default function PhotoFolderImportModal({
                   Updated {resultSummary.successCount} of {resultSummary.total} Students
                 </h4>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
+                  {resultSummary.newStudentCount > 0 && `${resultSummary.newStudentCount} new student record(s) created. `}
+                  {resultSummary.requirementCount} requirement file(s) saved to the database.
                   Photos are saved and will show on each student's School ID card.
-                  {resultSummary.markEnrolled && ' Matched students now have complete requirements and are enrolled.'}
+                  {resultSummary.markRequirementsComplete && ' Requirements are marked complete.'}
+                  {resultSummary.markEnrolled && ' Matched students are enrolled.'}
+                  {resultSummary.batches?.length > 0 && ` Batch: ${resultSummary.batches.join(', ')}.`}
                 </p>
               </div>
 
@@ -405,7 +825,7 @@ export default function PhotoFolderImportModal({
                 <div className="text-left p-3 rounded-2xl bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 text-xs space-y-1">
                   <p className="font-bold flex items-center gap-1.5">
                     <AlertCircle className="w-4 h-4" />
-                    <span>{resultSummary.failures.length} photo(s) failed to save</span>
+                    <span>{resultSummary.failures.length} item(s) failed to save</span>
                   </p>
                   {resultSummary.failures.map((f, i) => (
                     <p key={i} className="pl-5 text-[11px]">
@@ -458,10 +878,24 @@ export default function PhotoFolderImportModal({
               <div
                 onClick={() => !isProcessing && handlePickFolder()}
                 onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
+                onDrop={async (e) => {
                   e.preventDefault();
-                  if (!isProcessing && e.dataTransfer.files?.length) {
-                    handleFilesSelected(e.dataTransfer.files);
+                  if (isProcessing) return;
+                  const { entries, plainFiles } = snapshotDroppedItems(e.dataTransfer);
+                  if (entries.length > 0) {
+                    setIsProcessing(true);
+                    setProcessStatus('Reading dropped folder...');
+                    const collected = [];
+                    await collectDroppedEntries(entries, collected);
+                    setIsProcessing(false);
+                    setProcessStatus('');
+                    if (collected.length > 0) {
+                      handleFilesSelected(collected);
+                      return;
+                    }
+                  }
+                  if (plainFiles.length > 0) {
+                    handleFilesSelected(plainFiles);
                   }
                 }}
                 className="flex flex-col items-center justify-center p-8 sm:p-10 rounded-3xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-orange-500 dark:hover:border-orange-500 bg-slate-50/70 hover:bg-orange-50/20 dark:bg-slate-950 dark:hover:bg-orange-950/10 cursor-pointer transition group text-center"
@@ -479,8 +913,19 @@ export default function PhotoFolderImportModal({
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md">
                   Name each photo with the student's <span className="font-mono font-bold text-orange-600 dark:text-orange-400">School ID</span> or{' '}
                   <span className="font-bold text-orange-600 dark:text-orange-400">full name</span> (for example
-                  <span className="font-mono"> 2026-00006.jpg</span> or <span className="font-mono">Juan_Dela_Cruz.jpg</span>).
+                  <span className="font-mono"> 2026-00006.jpg</span> or <span className="font-mono">Juan_Dela_Cruz.jpg</span>),
+                  or put the photos inside a folder named after the student.
+                  If no student matches, a new student record is created from the file/folder name,
+                  and every uploaded file is saved as a submitted requirement (RQM).
+                  The batch number is read automatically from a folder/file code such as{' '}
+                  <span className="font-mono">RQM49-TWSP-0722-0212</span> or <span className="font-mono">BATCH 2</span>.
                   JPG, PNG, WEBP, or PDF are supported. For a PDF, the photo is taken from inside the file.
+                </p>
+                <p className="mt-2 max-w-md text-[11px] text-slate-500 dark:text-slate-400 bg-slate-100/80 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2">
+                  <span className="font-bold text-slate-700 dark:text-slate-200">Folder picker tip:</span>{' '}
+                  Windows only lists sub-folders there, not files. Open the student's folder and click{' '}
+                  <span className="font-bold">Select Folder</span> — the app then reads the photos inside it.
+                  You can also drag the folder from File Explorer and drop it here.
                 </p>
                 {!isProcessing && (
                   <div className="mt-4 flex flex-col sm:flex-row items-center gap-2">
@@ -536,6 +981,10 @@ export default function PhotoFolderImportModal({
                     </div>
                     <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
                       {rows.length} file(s) read from this folder • {skippedRows.length} not readable as image
+                      {(() => {
+                        const batches = [...new Set(rows.map((r) => r.batchNumber).filter(Boolean))];
+                        return batches.length > 0 ? ` • Batch: ${batches.join(', ')}` : ' • No batch number detected';
+                      })()}
                     </p>
                   </div>
                 </div>
@@ -550,26 +999,48 @@ export default function PhotoFolderImportModal({
                 </button>
               </div>
 
-              <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={markEnrolled}
-                  onChange={(e) => setMarkEnrolled(e.target.checked)}
-                  disabled={isApplying}
-                  className="mt-0.5 w-4 h-4 rounded text-orange-600 cursor-pointer"
-                />
-                <span className="text-xs text-slate-700 dark:text-slate-300">
-                  <span className="font-bold block">Mark requirements complete and enroll matched students</span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Sets Requirements Complete = Yes and Enrollment Status = Enrolled for every matched student.
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={markRequirementsComplete}
+                    onChange={(e) => setMarkRequirementsComplete(e.target.checked)}
+                    disabled={isApplying}
+                    className="mt-0.5 w-4 h-4 rounded text-orange-600 cursor-pointer"
+                  />
+                  <span className="text-xs text-slate-700 dark:text-slate-300">
+                    <span className="font-bold block">Mark requirements complete (RQM)</span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Sets Requirements Complete = Yes for every matched student.
+                    </span>
                   </span>
-                </span>
-              </label>
+                </label>
+                <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={markEnrolled}
+                    onChange={(e) => setMarkEnrolled(e.target.checked)}
+                    disabled={isApplying}
+                    className="mt-0.5 w-4 h-4 rounded text-orange-600 cursor-pointer"
+                  />
+                  <span className="text-xs text-slate-700 dark:text-slate-300">
+                    <span className="font-bold block">Enroll matched students</span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Sets Enrollment Status = Enrolled for every matched student.
+                    </span>
+                  </span>
+                </label>
+              </div>
 
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
                 <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/60">
                   {rows.map((row, index) => {
-                    const assigned = row.studentId ? students.find((s) => s.id === row.studentId) : null;
+                    const assignedExisting = row.studentId ? students.find((s) => s.id === row.studentId) : null;
+                    const assignedNew = !assignedExisting && row.newStudent ? row.newStudent : null;
+                    const assigned = assignedExisting || assignedNew;
+                    const selectValue = assignedExisting
+                      ? assignedExisting.id
+                      : (assignedNew ? `${NEW_STUDENT_PREFIX}${assignedNew.key}` : '');
                     return (
                       <div key={`${row.fileName}-${index}`} className="flex items-center gap-3 p-2.5">
                         {row.previewUrl ? (
@@ -587,11 +1058,19 @@ export default function PhotoFolderImportModal({
                           <p className="text-xs font-bold text-slate-900 dark:text-white truncate" title={row.fileName}>
                             {row.fileName}
                           </p>
-                          {assigned ? (
+                          {assignedExisting ? (
                             <p className="text-[11px] text-emerald-600 dark:text-emerald-400 truncate flex items-center gap-1">
                               <Check className="w-3 h-3 flex-shrink-0" />
                               <span className="truncate">
-                                {studentLabel(assigned)} • {assigned.school_id}
+                                {studentLabel(assignedExisting)} • {assignedExisting.school_id}
+                                {row.matchedBy ? ` (${row.matchedBy})` : ''}
+                              </span>
+                            </p>
+                          ) : assignedNew ? (
+                            <p className="text-[11px] text-emerald-600 dark:text-emerald-400 truncate flex items-center gap-1">
+                              <Check className="w-3 h-3 flex-shrink-0" />
+                              <span className="truncate">
+                                New student: {newStudentLabel(assignedNew)}
                                 {row.matchedBy ? ` (${row.matchedBy})` : ''}
                               </span>
                             </p>
@@ -600,10 +1079,24 @@ export default function PhotoFolderImportModal({
                               {row.note || 'Not matched.'}
                             </p>
                           )}
+                          {(row.batchNumber || row.requirementType) && (
+                            <div className="flex items-center gap-1 mt-1 flex-wrap">
+                              {row.batchNumber && (
+                                <span className="px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25 text-[9px] font-black uppercase tracking-wider">
+                                  Batch: {row.batchNumber}
+                                </span>
+                              )}
+                              {row.requirementType && (
+                                <span className="px-1.5 py-0.5 rounded bg-orange-500/10 text-orange-700 dark:text-orange-300 border border-orange-500/25 text-[9px] font-bold">
+                                  RQM: {row.requirementType}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                         <div className="w-44 sm:w-56 flex-shrink-0">
                           <select
-                            value={row.studentId || ''}
+                            value={selectValue}
                             onChange={(e) => handleAssignStudent(index, e.target.value)}
                             disabled={isApplying || !row.previewUrl}
                             className={`w-full bg-slate-50 dark:bg-slate-950 border rounded-xl px-2 py-1.5 text-[11px] font-semibold focus:outline-none focus:border-orange-500 disabled:opacity-50 ${
@@ -613,6 +1106,11 @@ export default function PhotoFolderImportModal({
                             }`}
                           >
                             <option value="">— Not assigned —</option>
+                            {row.newStudent && (
+                              <option value={`${NEW_STUDENT_PREFIX}${row.newStudent.key}`}>
+                                New student — {newStudentLabel(row.newStudent)}
+                              </option>
+                            )}
                             {students.map((s) => (
                               <option key={s.id} value={s.id}>
                                 {s.school_id} — {studentLabel(s)}
@@ -640,7 +1138,12 @@ export default function PhotoFolderImportModal({
         {!resultSummary && rows.length > 0 && (
           <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex flex-col sm:flex-row items-center justify-between gap-3">
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              {matchedRows.length} of {rows.length} photo(s) will be saved.
+              {matchedRows.length} of {rows.length} file(s) will be saved
+              {(() => {
+                const newKeys = new Set(matchedRows.filter((r) => r.newStudent).map((r) => r.newStudent.key));
+                return newKeys.size > 0 ? ` • ${newKeys.size} new student(s) will be created` : '';
+              })()}
+              .
             </p>
             <div className="flex items-center gap-2 w-full sm:w-auto">
               <button
@@ -662,7 +1165,7 @@ export default function PhotoFolderImportModal({
                 ) : (
                   <Check className="w-4 h-4" />
                 )}
-                <span>{markEnrolled ? 'Save Photos & Enroll' : 'Save Photos'}</span>
+                <span>{markEnrolled ? 'Save Photos, RQM & Enroll' : 'Save Photos & RQM'}</span>
               </button>
             </div>
           </div>

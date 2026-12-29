@@ -4,9 +4,11 @@ use App\Http\Controllers\Api\AttendanceController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\EmployeeController;
 use App\Http\Controllers\Api\IntegrationController;
+use App\Http\Controllers\Api\RemoteStudentImportController;
 use App\Http\Controllers\Api\ScanController;
 use App\Http\Controllers\Api\StatusController;
 use App\Http\Controllers\Api\StudentController;
+use App\Http\Controllers\Api\StudentRequirementController;
 use Illuminate\Support\Facades\Route;
 
 $registerRoutes = function () {
@@ -30,7 +32,13 @@ $registerRoutes = function () {
         Route::post('/', [StudentController::class, 'store']);
         Route::post('/bulk', [StudentController::class, 'bulk']);
         Route::post('/purge-mock', [StudentController::class, 'purgeMock']);
+        Route::post('/remote/preview', [RemoteStudentImportController::class, 'preview']);
+        Route::post('/remote/import', [RemoteStudentImportController::class, 'import']);
         Route::get('/scan/{value}', [StudentController::class, 'scan']);
+        Route::get('/{id}/requirements', [StudentRequirementController::class, 'index']);
+        Route::post('/{id}/requirements', [StudentRequirementController::class, 'store']);
+        Route::put('/{id}/requirements/{requirementId}', [StudentRequirementController::class, 'update']);
+        Route::delete('/{id}/requirements/{requirementId}', [StudentRequirementController::class, 'destroy']);
         Route::get('/{id}', [StudentController::class, 'show']);
         Route::put('/{id}', [StudentController::class, 'update']);
         Route::delete('/{id}', [StudentController::class, 'destroy']);

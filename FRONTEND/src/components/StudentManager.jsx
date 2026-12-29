@@ -4,6 +4,8 @@ import RegistrationFormScannerModal from './RegistrationFormScannerModal';
 import DirectPhotoCaptureModal from './DirectPhotoCaptureModal';
 import ExcelImportModal from './ExcelImportModal';
 import PhotoFolderImportModal from './PhotoFolderImportModal';
+import StudentRequirementsModal from './StudentRequirementsModal';
+import ConnectSystemModal from './ConnectSystemModal';
 import { exportStudentsToExcel } from '../lib/excelService';
 import { convertToGoogleDriveDirectImageUrl, isGoogleDriveUrl, getSafePhotoUrl, handleImageError } from '../lib/driveHelper';
 import { generateSmartSchoolId, generateSmartRfidUid, isValidSchoolId } from '../lib/idGenerator';
@@ -43,6 +45,7 @@ export default function StudentManager({
   onUpdateStudent, 
   onDeleteStudent,
   onOpenCardModal,
+  onRefreshData,
   isSupabaseConfigured = false
 }) {
   const [searchTerm, setSearchTerm] = useState('');
@@ -51,9 +54,11 @@ export default function StudentManager({
   const [isFormScannerOpen, setIsFormScannerOpen] = useState(false);
   const [isExcelImportOpen, setIsExcelImportOpen] = useState(false);
   const [isPhotoFolderOpen, setIsPhotoFolderOpen] = useState(false);
+  const [isConnectOpen, setIsConnectOpen] = useState(false);
   const [formScannedBanner, setFormScannedBanner] = useState(false);
   const [editingStudent, setEditingStudent] = useState(null);
   const [studentToDelete, setStudentToDelete] = useState(null);
+  const [requirementsStudent, setRequirementsStudent] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [updatingStatusId, setUpdatingStatusId] = useState(null);
 
@@ -128,6 +133,7 @@ export default function StudentManager({
   // Form State
   const [formData, setFormData] = useState({
     school_id: '',
+    batch_number: '',
     rfid_uid: '',
     first_name: '',
     middle_name: '',
@@ -255,6 +261,7 @@ export default function StudentManager({
 
     setFormData({
       school_id: schoolId,
+      batch_number: scannedData.batch_number || '',
       rfid_uid: rfidUid,
       first_name: firstName,
       middle_name: middleName,
@@ -279,6 +286,7 @@ export default function StudentManager({
     if (fileInputRef.current) fileInputRef.current.value = '';
     setFormData({
       school_id: generateSmartSchoolId(students),
+      batch_number: '',
       rfid_uid: generateSmartRfidUid(students),
       first_name: '',
       middle_name: '',
@@ -339,6 +347,7 @@ export default function StudentManager({
       student.first_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       student.last_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       student.school_id?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      student.batch_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       student.section?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       student.course_strand?.toLowerCase().includes(searchTerm.toLowerCase());
     
@@ -375,6 +384,16 @@ export default function StudentManager({
           >
             <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
             <span>Import Excel</span>
+          </button>
+
+          {/* Secondary Action: Pull students from another system's Integration API */}
+          <button
+            onClick={() => setIsConnectOpen(true)}
+            className="flex items-center gap-2 px-4 py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-full text-xs font-bold transition shadow-xs active:scale-95"
+            title="Connect to another system and import its student directory"
+          >
+            <LinkIcon className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            <span>Connect System</span>
           </button>
 
           {/* Secondary Action: Upload Photo Folder (match photos by name or School ID) */}
@@ -613,6 +632,13 @@ export default function StudentManager({
                           <FileText className="w-4 h-4" />
                         </button>
                         <button
+                          onClick={() => setRequirementsStudent(student)}
+                          title="View Submitted Requirements"
+                          className="p-1.5 rounded-lg bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-500/20 transition active:scale-95"
+                        >
+                          <FolderOpen className="w-4 h-4" />
+                        </button>
+                        <button
                           onClick={() => onOpenCardModal(student)}
                           title="Generate & Print ID Card"
                           className="p-1.5 rounded-lg bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-500/20 transition active:scale-95"
@@ -710,6 +736,14 @@ export default function StudentManager({
                         <span className="font-mono font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-500/10 px-2 py-0.5 rounded-md text-[11px] border border-blue-200 dark:border-blue-500/20">
                           {student.school_id}
                         </span>
+                        {student.batch_number && (
+                          <span
+                            title="Batch Number"
+                            className="font-mono font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/10 px-2 py-0.5 rounded-md text-[10px] border border-indigo-200 dark:border-indigo-500/20"
+                          >
+                            BATCH: {student.batch_number}
+                          </span>
+                        )}
                         {student.rfid_uid && (
                           <span className="font-mono text-slate-500 dark:text-slate-400 text-[10px] bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">
                             RFID: {student.rfid_uid}
@@ -756,13 +790,20 @@ export default function StudentManager({
                   </div>
 
                   {/* Touch Action Buttons */}
-                  <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+                  <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
                     <button
                       onClick={() => onOpenCardModal(student)}
                       className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 text-blue-600 dark:text-blue-400 text-xs font-bold border border-blue-500/25 active:scale-95 transition"
                     >
                       <CreditCard className="w-3.5 h-3.5" />
                       <span>ID Card</span>
+                    </button>
+                    <button
+                      onClick={() => setRequirementsStudent(student)}
+                      className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 text-xs font-bold border border-amber-500/25 active:scale-95 transition"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span>Requirements</span>
                     </button>
                     <button
                       onClick={() => handleOpenEdit(student)}
@@ -866,6 +907,18 @@ export default function StudentManager({
                   />
                 </div>
                 <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Batch Number (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.batch_number || ''}
+                    onChange={(e) => setFormData({ ...formData, batch_number: e.target.value })}
+                    placeholder="e.g. RQM49-TWSP-0722-0212"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     NFC / RFID Card UID (Optional)
                   </label>
@@ -1174,6 +1227,21 @@ export default function StudentManager({
         onClose={() => setIsPhotoFolderOpen(false)}
         students={students}
         onUpdateStudent={onUpdateStudent}
+        onAddStudent={onAddStudent}
+      />
+
+      {/* Connect to Another System (pull students from a partner Integration API) */}
+      <ConnectSystemModal
+        isOpen={isConnectOpen}
+        onClose={() => setIsConnectOpen(false)}
+        onImported={onRefreshData}
+      />
+
+      {/* Submitted Requirements Viewer Modal */}
+      <StudentRequirementsModal
+        isOpen={!!requirementsStudent}
+        student={requirementsStudent}
+        onClose={() => setRequirementsStudent(null)}
       />
     </div>
   );

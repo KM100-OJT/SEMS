@@ -545,6 +545,7 @@ export default function App() {
                       onUpdateStudent={handleUpdateStudent}
                       onDeleteStudent={handleDeleteStudent}
                       onOpenCardModal={handleOpenCardModal}
+                      onRefreshData={loadData}
                       isSupabaseConfigured={isSupabaseConfigured}
                       theme={theme}
                     />

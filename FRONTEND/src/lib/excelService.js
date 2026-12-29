@@ -450,6 +450,7 @@ export async function parseExcelStudentFile(fileInput, existingStudents = [], ta
     // 6. Grade / Section / Gender / Blood Type
     const gradeLevel = getVal('gradelevel', 'grade', 'yearlevel', 'year') || 'N/A';
     const section = getVal('section', 'class', 'batch') || 'N/A';
+    const batchNumber = getVal('batchnumber', 'batchno', 'batchcode', 'rqm', 'batch') || '';
     const gender = getVal('gender', 'sex') || 'Unspecified';
     const bloodType = getVal('bloodtype', 'blood') || 'O+';
 
@@ -520,6 +521,7 @@ export async function parseExcelStudentFile(fileInput, existingStudents = [], ta
       course_strand: matchedCourse,
       grade_level: gradeLevel,
       section: section,
+      batch_number: batchNumber,
       gender: gender,
       emergency_contact_name: emergencyContactName,
       emergency_contact_phone: emergencyContactPhone,

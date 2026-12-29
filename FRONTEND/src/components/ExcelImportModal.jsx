@@ -168,6 +168,7 @@ export default function ExcelImportModal({
         if (onBatchAddStudents) {
           await onBatchAddStudents({
             school_id: schoolId,
+            batch_number: student.batch_number || null,
             first_name: student.first_name,
             middle_name: student.middle_name,
             last_name: student.last_name,

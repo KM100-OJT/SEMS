@@ -75,10 +75,11 @@ class StudentController extends Controller
     {
         $validated = $request->validate([
             'school_id' => 'nullable|string|max:50',
+            'batch_number' => 'nullable|string|max:100',
             'rfid_uid' => 'nullable|string|max:100',
             'first_name' => 'required|string|max:100',
             'middle_name' => 'nullable|string|max:100',
-            'last_name' => 'required|string|max:100',
+            'last_name' => 'nullable|string|max:100',
             'gender' => 'nullable|string|max:20',
             'grade_level' => 'nullable|string|max:50',
             'section' => 'nullable|string|max:50',
@@ -98,6 +99,7 @@ class StudentController extends Controller
 
         // New registrations start as not enrolled until an admin approves them
         $validated['status'] = $validated['status'] ?? 'PENDING';
+        $validated['last_name'] = $validated['last_name'] ?? '';
 
         // Auto-generate a guaranteed unique school_id if empty or already exists
         if (empty($validated['school_id']) || Student::where('school_id', $validated['school_id'])->exists()) {
@@ -134,10 +136,11 @@ class StudentController extends Controller
 
         $validated = $request->validate([
             'school_id' => 'sometimes|required|string|max:50',
+            'batch_number' => 'nullable|string|max:100',
             'rfid_uid' => 'nullable|string|max:100',
             'first_name' => 'sometimes|required|string|max:100',
             'middle_name' => 'nullable|string|max:100',
-            'last_name' => 'sometimes|required|string|max:100',
+            'last_name' => 'sometimes|nullable|string|max:100',
             'gender' => 'nullable|string|max:20',
             'grade_level' => 'nullable|string|max:50',
             'section' => 'nullable|string|max:50',
@@ -159,6 +162,10 @@ class StudentController extends Controller
             if (Student::where('school_id', $validated['school_id'])->where('id', '!=', $id)->exists()) {
                 return response()->json(['message' => 'School ID is already taken.'], 422);
             }
+        }
+
+        if (array_key_exists('last_name', $validated) && $validated['last_name'] === null) {
+            $validated['last_name'] = '';
         }
 
         if (array_key_exists('rfid_uid', $validated)) {
@@ -219,6 +226,7 @@ class StudentController extends Controller
 
                 $payload = [
                     'school_id' => $schoolId,
+                    'batch_number' => ! empty($row['batch_number']) ? trim($row['batch_number']) : ($record ? $record->batch_number : null),
                     'rfid_uid' => ! empty($row['rfid_uid']) ? CardUid::normalize(trim($row['rfid_uid'])) : ($record ? $record->rfid_uid : 'RFID-'.strtoupper(Str::random(8))),
                     'first_name' => $firstName,
                     'middle_name' => ! empty($row['middle_name']) ? trim($row['middle_name']) : null,

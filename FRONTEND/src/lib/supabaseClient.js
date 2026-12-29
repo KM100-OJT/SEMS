@@ -356,6 +356,7 @@ export const dbService = {
 
     const payload = {
       school_id: schoolId.slice(0, 50),
+      batch_number: rawStudentData.batch_number?.trim() || null,
       rfid_uid: rfidUid ? rfidUid.slice(0, 50) : null,
       first_name: firstName.slice(0, 100),
       middle_name: middleName ? middleName.slice(0, 100) : null,
@@ -399,6 +400,7 @@ export const dbService = {
     const payload = {
       ...rawStudentData,
       school_id: rawStudentData.school_id?.trim() || '',
+      batch_number: rawStudentData.batch_number?.trim() || null,
       rfid_uid: rawStudentData.rfid_uid?.trim() || null,
       first_name: rawStudentData.first_name?.trim() || '',
       middle_name: rawStudentData.middle_name?.trim() || null,
@@ -459,6 +461,54 @@ export const dbService = {
       console.error('Failed bulk create on Laravel backend:', err);
       throw err;
     }
+  },
+
+  async previewRemoteStudents({ baseUrl, apiKey, search = '', page = 1, perPage = 100 }) {
+    return await request('/students/remote/preview', {
+      method: 'POST',
+      body: JSON.stringify({
+        base_url: baseUrl,
+        api_key: apiKey,
+        search,
+        page,
+        per_page: perPage
+      })
+    });
+  },
+
+  async importRemoteStudents({ baseUrl, apiKey, students }) {
+    return await request('/students/remote/import', {
+      method: 'POST',
+      body: JSON.stringify({
+        base_url: baseUrl,
+        api_key: apiKey,
+        students
+      })
+    });
+  },
+
+  async getStudentRequirements(studentId) {
+    return await request(`/students/${studentId}/requirements`);
+  },
+
+  async createStudentRequirement(studentId, requirementData) {
+    return await request(`/students/${studentId}/requirements`, {
+      method: 'POST',
+      body: JSON.stringify(requirementData)
+    });
+  },
+
+  async updateStudentRequirement(studentId, requirementId, requirementData) {
+    return await request(`/students/${studentId}/requirements/${requirementId}`, {
+      method: 'PUT',
+      body: JSON.stringify(requirementData)
+    });
+  },
+
+  async deleteStudentRequirement(studentId, requirementId) {
+    return await request(`/students/${studentId}/requirements/${requirementId}`, {
+      method: 'DELETE'
+    });
   },
 
   async getEmployees() {

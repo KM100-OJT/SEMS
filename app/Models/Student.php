@@ -14,11 +14,13 @@ class Student extends Model
     protected $table = 'students';
 
     protected $keyType = 'string';
+
     public $incrementing = false;
 
     protected $fillable = [
         'id',
         'school_id',
+        'batch_number',
         'rfid_uid',
         'first_name',
         'middle_name',
@@ -48,5 +50,10 @@ class Student extends Model
     public function attendanceLogs(): HasMany
     {
         return $this->hasMany(AttendanceLog::class, 'student_id', 'id');
+    }
+
+    public function requirements(): HasMany
+    {
+        return $this->hasMany(StudentRequirement::class, 'student_id', 'id');
     }
 }
